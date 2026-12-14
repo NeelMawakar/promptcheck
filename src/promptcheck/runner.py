@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from .cases import Suite
-from .providers import Provider, ProviderError, Request
+from .providers import Provider, ProviderError, Request, Response
 
 
 MAX_BACKOFF = 300.0  # seconds; also keeps 2**n from overflowing with huge --retries
@@ -69,6 +69,34 @@ class RunConfig:
             raise ValueError("timeout must be positive and backoff non-negative")
 
 
+async def complete_with_retries(
+    provider: Provider,
+    request: Request,
+    config: RunConfig,
+    gate: asyncio.Semaphore,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> tuple[Response | None, str | None, int]:
+    """Call the provider under the retry rules. Returns (response, error, attempts);
+    exactly one of response and error is set. Shared by runs and the LLM judge."""
+    last_error = "unknown error"
+    for attempt in range(1, config.retries + 2):
+        try:
+            # The slot is held only while calling, not while backing off,
+            # so a flaky job does not starve healthy ones.
+            async with gate:
+                return await _call(provider, request, config.timeout), None, attempt
+        except _AttemptTimeout:
+            last_error, retryable = f"timed out after {config.timeout}s", True
+        except ProviderError as e:
+            last_error, retryable = str(e), e.retryable
+        except Exception as e:  # a provider bug must not kill the run
+            last_error, retryable = f"{type(e).__name__}: {e}", False
+        if not retryable or attempt > config.retries:
+            break
+        await sleep(min(config.backoff * 2 ** min(attempt - 1, 30), MAX_BACKOFF))
+    return None, last_error, attempt
+
+
 async def run_suite(
     suite: Suite,
     provider: Provider,
@@ -89,25 +117,12 @@ async def run_suite(
             sample=repeat,
         )
         start = time.monotonic()
-        last_error = "unknown error"
-        for attempt in range(1, config.retries + 2):
-            try:
-                # The slot is held only while calling, not while backing off,
-                # so a flaky job does not starve healthy ones.
-                async with gate:
-                    resp = await _call(provider, request, config.timeout)
-                return RunResult(case.id, repeat, resp.text, None, attempt,
-                                 time.monotonic() - start, resp.input_tokens, resp.output_tokens, resp.cached)
-            except _AttemptTimeout:
-                last_error, retryable = f"timed out after {config.timeout}s", True
-            except ProviderError as e:
-                last_error, retryable = str(e), e.retryable
-            except Exception as e:  # a provider bug must not kill the run
-                last_error, retryable = f"{type(e).__name__}: {e}", False
-            if not retryable or attempt > config.retries:
-                break
-            await sleep(min(config.backoff * 2 ** min(attempt - 1, 30), MAX_BACKOFF))
-        return RunResult(case.id, repeat, None, last_error, attempt, time.monotonic() - start)
+        resp, error, attempts = await complete_with_retries(provider, request, config, gate, sleep)
+        seconds = time.monotonic() - start
+        if resp is None:
+            return RunResult(case.id, repeat, None, error, attempts, seconds)
+        return RunResult(case.id, repeat, resp.text, None, attempts, seconds,
+                         resp.input_tokens, resp.output_tokens, resp.cached)
 
     jobs = [job(c, r) for c in suite.cases for r in range(c.repeat)]
     return list(await asyncio.gather(*jobs))

@@ -13,11 +13,13 @@ from pathlib import Path
 from .graders import GraderSetupError, grade_results, job_passed, load_functions
 from .cases import CaseFileError, load
 from .compare import case_scores, compare
-from .providers import FakeProvider
+from .judge import DEFAULT_JUDGE_MODEL, LabelFileError, evaluate_judge, grade_judges, load_labels
+from .providers import FakeJudge, FakeProvider, RoutingProvider
 from .runner import RunConfig, run_suite
 from .store import CachedProvider, Pricing, Store, StoreError
 
 DEFAULT_DB = ".promptcheck/promptcheck.db"
+PROVIDERS = {"fake": FakeProvider(), "fake-judge": FakeJudge()}
 
 
 def _validate(paths: list[str]) -> int:
@@ -49,6 +51,11 @@ def _run(args: argparse.Namespace) -> int:
     if suite.model != "fake":
         print(f"error: model {suite.model!r} has no provider yet; only 'fake' is available", file=sys.stderr)
         return 2
+    judge_models = {g.get("model", DEFAULT_JUDGE_MODEL) for c in suite.cases for g in c.expect if g["type"] == "llm_judge"}
+    unknown = sorted(judge_models - set(PROVIDERS))
+    if unknown:
+        print(f"error: judge model {unknown[0]!r} has no provider yet; available: {', '.join(sorted(PROVIDERS))}", file=sys.stderr)
+        return 2
     try:
         fns = load_functions(suite, Path(args.file).resolve().parent)
         store = Store(args.db)
@@ -56,7 +63,9 @@ def _run(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     with store:
-        provider = FakeProvider() if args.no_cache else CachedProvider(FakeProvider(), store)
+        provider = RoutingProvider(PROVIDERS)
+        if not args.no_cache:
+            provider = CachedProvider(provider, store)
         try:
             pricing = Pricing(args.price_in, args.price_out)
         except ValueError as e:
@@ -67,6 +76,8 @@ def _run(args: argparse.Namespace) -> int:
             results = asyncio.run(run_suite(suite, provider, config))
             store.finish_run(run_id, results, pricing)
             grades = grade_results(suite, results, fns)
+            if judge_models:
+                grades += asyncio.run(grade_judges(suite, results, provider, config))
             store.save_grades(run_id, grades)
         except BaseException:
             store.discard_run(run_id)  # interrupted or failed: leave no empty run behind
@@ -102,6 +113,36 @@ def _runs(args: argparse.Namespace) -> int:
             when = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(s.started_at))
             print(f"{s.id}\t{when} UTC\t{s.suite}\t{s.model}\t{s.jobs} jobs\t{s.errors} errors\t"
                   f"{s.cache_hits} cached\t${s.cost_usd:.4f}")
+    return 0
+
+
+def _judge_eval(args: argparse.Namespace) -> int:
+    try:
+        labels = load_labels(args.file)
+        config = RunConfig(args.concurrency, args.retries, args.timeout, args.backoff)
+    except (LabelFileError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if labels.model not in PROVIDERS:
+        print(f"error: judge model {labels.model!r} has no provider yet; available: {', '.join(sorted(PROVIDERS))}", file=sys.stderr)
+        return 2
+    ag, notes = asyncio.run(evaluate_judge(labels, RoutingProvider(PROVIDERS), config))
+    for n in notes:
+        print(f"note: {n}")
+    print(f"judge {labels.model} vs human labels, {ag.n} items (pass threshold {labels.pass_score})")
+    print(f"             judge pass   judge fail")
+    print(f"human pass   {ag.tp:>10}   {ag.fn:>10}")
+    print(f"human fail   {ag.fp:>10}   {ag.tn:>10}")
+    print(f"accuracy {ag.accuracy:.3f}, 95% bootstrap CI [{ag.accuracy_ci[0]:.3f}, {ag.accuracy_ci[1]:.3f}]; "
+          f"always guessing the majority label would score {ag.majority_baseline:.3f}")
+    print("Cohen's kappa " + ("undefined (all labels and verdicts are one class)" if ag.kappa is None else f"{ag.kappa:.3f}"))
+    if ag.disagreements:
+        print("disagreements: " + ", ".join(ag.disagreements))
+    if ag.n < 30:
+        print(f"warning: only {ag.n} labelled items; the interval is wide and the numbers are anecdotal")
+    if args.min_kappa is not None and (ag.kappa is None or ag.kappa < args.min_kappa):
+        print(f"judge not trusted: kappa is below {args.min_kappa}")
+        return 1
     return 0
 
 
@@ -158,6 +199,13 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--db", default=DEFAULT_DB)
     h.add_argument("--limit", type=int, default=20)
     h.add_argument("--clear-cache", action="store_true")
+    j = sub.add_parser("judge-eval", help="measure how well an LLM judge agrees with human labels")
+    j.add_argument("file")
+    j.add_argument("--concurrency", type=int, default=4)
+    j.add_argument("--retries", type=int, default=2)
+    j.add_argument("--timeout", type=float, default=30.0)
+    j.add_argument("--backoff", type=float, default=0.5)
+    j.add_argument("--min-kappa", type=float, help="exit 1 when Cohen's kappa is below this (or undefined)")
     c = sub.add_parser("compare", help="compare two stored runs case by case, with a bootstrap interval")
     c.add_argument("run_a", type=int, help="baseline run id")
     c.add_argument("run_b", type=int, help="new run id")
@@ -173,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
         return _validate(args.files)
     if args.command == "run":
         return _run(args)
+    if args.command == "judge-eval":
+        return _judge_eval(args)
     if args.command == "compare":
         return _compare(args)
     if args.command == "runs":
