@@ -8,7 +8,7 @@ Regression tests for LLM prompts. Change a prompt or a model, and promptcheck sh
 
 A prompt edit that fixes one case often breaks others. Reading a few outputs by eye doesn't catch that, and a single run can't separate a real change from randomness.
 
-## Design
+## Planned design (only parts of this exist yet; see Status)
 
 ```
 cases (YAML) -> runner (async, cached) -> graders -> SQLite -> comparison -> terminal, HTML report, CI check
@@ -52,4 +52,4 @@ Grader types: `exact`, `regex`, `json_schema`, `python` (`module:function`), `ll
 
 `promptcheck run FILE` executes every case (times its `repeat`) against the provider named by `model`. Only `fake` exists so far: it replies `echo: <prompt>` unless `params.fake_response` says otherwise, and `params.fake_latency` simulates slowness. Options: `--concurrency` (default 4), `--retries` (extra attempts, default 2), `--timeout` (seconds per attempt, default 30), `--backoff` (base delay; retry n waits `backoff * 2**(n-1)`, default 0.5).
 
-Rate limits and timeouts are retried; other provider errors are not. A job that still fails is reported with its error and does not stop the others. Exit code is 1 if any job failed.
+Rate limits and timeouts are retried; other provider errors are not. A job that still fails is reported with its error and does not stop the others. Exit codes: 0 all jobs succeeded, 1 at least one job failed, 2 the case file is invalid or the options/model are unusable (a broken setup, not a prompt failure). Outputs are printed JSON-escaped on one line. `RunResult.seconds` is wall time and includes waiting for a slot and backoff, not pure provider latency.

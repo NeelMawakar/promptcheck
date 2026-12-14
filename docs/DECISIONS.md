@@ -17,3 +17,6 @@ Timeouts and `ProviderError(retryable=True)` (rate limits, overload) are retried
 
 ## Fake provider
 Deterministic, with token counts estimated by word count. These counts are for tests and demos only and are not real token costs.
+
+## Review fixes
+Duplicate YAML keys are rejected (PyYAML would silently keep the last, dropping checks). The attempt deadline uses `asyncio.wait`, not `wait_for`, so a `TimeoutError` raised by a provider is a normal, non-retried error rather than being mistaken for our deadline. Backoff is capped at 300 s and timeouts/backoff must be finite. Known gaps: grader option values (e.g. `ignore_case`) and `params` values are not type-checked, and `{{a-b}}` is not recognised as a placeholder.

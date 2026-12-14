@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 
 from . import __version__
@@ -33,7 +34,7 @@ def _run(args: argparse.Namespace) -> int:
     except CaseFileError as e:
         for p in e.problems:
             print(p.format(e.filename), file=sys.stderr)
-        return 1
+        return 2
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -43,7 +44,7 @@ def _run(args: argparse.Namespace) -> int:
     results = asyncio.run(run_suite(suite, FakeProvider(), config))
     for r in results:
         status = "ok" if r.ok else f"ERROR {r.error}"
-        print(f"{r.case_id}#{r.repeat}\t{status}\t{r.attempts} attempt(s)\t{r.output or ''}")
+        print(f"{r.case_id}#{r.repeat}\t{status}\t{r.attempts} attempt(s)\t{json.dumps(r.output) if r.output is not None else ''}")
     return 0 if all(r.ok for r in results) else 1
 
 

@@ -122,13 +122,13 @@ def _validate_grader(c: _Collector, path: tuple, g: Any) -> None:
         c.add(path, "must be a mapping with a 'type'")
         return
     t = g.get("type")
-    if t not in GRADER_TYPES:
+    if not isinstance(t, str) or t not in GRADER_TYPES:
         c.add(path + ("type",), f"unknown grader type {t!r}; expected one of {sorted(GRADER_TYPES)}")
         return
     required, optional = GRADER_TYPES[t]
     for key in sorted(required - g.keys()):
         c.add(path, f"grader '{t}' needs '{key}'")
-    for key in sorted(g.keys() - required - optional - {"type"}):
+    for key in sorted(g.keys() - required - optional - {"type"}, key=str):
         c.add(path + (key,), f"unknown key for grader '{t}'")
     if t == "regex" and isinstance(g.get("pattern"), str):
         flags = g.get("flags", "")
@@ -192,7 +192,7 @@ def _validate(c: _Collector, data: Any) -> None:
         for key in sorted(case.keys() - CASE_KEYS, key=str):
             c.add(p + (key,), f"unknown key (expected one of {sorted(CASE_KEYS)})")
         cid = case.get("id")
-        if not isinstance(cid, str) or not ID_RE.match(cid):
+        if not isinstance(cid, str) or not ID_RE.fullmatch(cid):
             c.add(p + ("id",), "required; letters, digits, '_', '-' and '.' only")
         elif cid in seen:
             c.add(p + ("id",), f"duplicate id {cid!r} (first used by cases[{seen[cid]}])")
@@ -222,6 +222,21 @@ def parse(text: str) -> Suite:
     return _parse(text, "<string>")
 
 
+def _find_duplicate_keys(c: "_Collector", node: yaml.Node | None, path: tuple) -> None:
+    """PyYAML silently keeps the last of two equal keys, which would drop checks."""
+    if isinstance(node, yaml.MappingNode):
+        seen: set = set()
+        for k, v in node.value:
+            key = getattr(k, "value", None)
+            if isinstance(key, str) and key in seen:
+                c.problems.append(Problem(_fmt_path(path + (key,)), k.start_mark.line + 1, f"duplicate key {key!r}"))
+            seen.add(key)
+            _find_duplicate_keys(c, v, path + (key,))
+    elif isinstance(node, yaml.SequenceNode):
+        for i, v in enumerate(node.value):
+            _find_duplicate_keys(c, v, path + (i,))
+
+
 def _parse(text: str, filename: str) -> Suite:
     try:
         root = yaml.compose(text, Loader=yaml.SafeLoader)
@@ -232,6 +247,7 @@ def _parse(text: str, filename: str) -> Suite:
         msg = getattr(e, "problem", None) or "invalid YAML"
         raise CaseFileError(filename, [Problem("", line, f"YAML syntax error: {msg}")]) from None
     c = _Collector(root)
+    _find_duplicate_keys(c, root, ())
     _validate(c, data)
     if c.problems:
         raise CaseFileError(filename, c.problems)

@@ -139,3 +139,51 @@ def test_fingerprint_depends_on_every_field():
     for other in [Request("m2", "p", "s", {"t": 0}), Request("m", "p2", "s", {"t": 0}),
                   Request("m", "p", "s2", {"t": 0}), Request("m", "p", "s", {"t": 1})]:
         assert request_fingerprint(other) != fp
+
+
+def test_provider_own_timeout_error_is_not_our_deadline():
+    p = FakeProvider(failures=[TimeoutError("socket timeout")])
+    res, sleeps = run(suite(), p, timeout=30, retries=3)
+    assert res[0].error == "TimeoutError: socket timeout" and res[0].attempts == 1 and sleeps == []
+
+
+def test_outer_cancellation_cancels_provider_calls():
+    p = FakeProvider()
+
+    async def go():
+        t = asyncio.ensure_future(run_suite(suite(3), p, RunConfig()))
+        await asyncio.sleep(0.005)
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+        await asyncio.sleep(0.05)
+
+    asyncio.run(go())
+    assert p.in_flight == 0
+
+
+@pytest.mark.parametrize("kw", [{"timeout": float("nan")}, {"backoff": float("inf")}, {"timeout": float("inf")}])
+def test_non_finite_config_rejected(kw):
+    with pytest.raises(ValueError):
+        RunConfig(**kw)
+
+
+def test_backoff_is_capped_and_cannot_overflow():
+    p = FakeProvider(failures=[ProviderError("x", True)] * 2000)
+    s = suite()
+    s = type(s)(**{**s.__dict__, "params": {}})
+    _, sleeps = run(s, p, retries=1500, backoff=0.5)
+    assert max(sleeps) == 300.0 and len(sleeps) == 1500
+
+
+def test_params_are_copied_per_request():
+    seen = []
+
+    def responder(req):
+        req.params["touched"] = True
+        seen.append(req)
+        return "x"
+
+    s = suite(2)
+    run(s, FakeProvider(responder=responder))
+    assert "touched" not in s.params
