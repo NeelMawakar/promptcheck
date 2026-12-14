@@ -28,3 +28,16 @@ def test_missing_file(tmp_path, capsys):
 def test_module_entry_point():
     r = subprocess.run([sys.executable, "-m", "promptcheck", "--version"], capture_output=True, text=True)
     assert r.returncode == 0 and "promptcheck 0.1.0" in r.stdout
+
+
+def test_run_prints_one_line_per_attempt_group(capsys):
+    assert main(["run", str(EX)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 4 and lines[0].startswith("cat#0\tok\t1 attempt(s)\techo: Summarize")
+
+
+def test_run_rejects_unknown_model_and_bad_config(tmp_path, capsys):
+    f = tmp_path / "s.yaml"
+    f.write_text(EX.read_text().replace("model: fake", "model: gpt-x"))
+    assert main(["run", str(f)]) == 2 and "no provider yet" in capsys.readouterr().err
+    assert main(["run", str(EX), "--concurrency", "0"]) == 2
