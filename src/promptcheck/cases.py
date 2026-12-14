@@ -143,8 +143,14 @@ def _validate_grader(c: _Collector, path: tuple, g: Any) -> None:
         c.add(path + ("pattern",), "must be a string")
     if t == "exact" and "value" in g and not isinstance(g["value"], str):
         c.add(path + ("value",), "must be a string")
-    if t == "json_schema" and "schema" in g and not isinstance(g["schema"], (dict, bool)):
-        c.add(path + ("schema",), "must be a JSON Schema object")
+    if t == "exact":
+        for opt in ("ignore_case", "strip"):
+            if opt in g and not isinstance(g[opt], bool):
+                c.add(path + (opt,), "must be true or false")
+    if t == "json_schema" and "schema" in g:
+        from .graders import schema_problems  # local import: graders imports this module
+        for msg in schema_problems(g["schema"]):
+            c.add(path + ("schema",), msg)
     if t == "python" and "function" in g:
         f = g["function"]
         if not (isinstance(f, str) and re.fullmatch(r"[\w.]+:[A-Za-z_]\w*", f)):
