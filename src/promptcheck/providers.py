@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
@@ -99,3 +100,41 @@ def request_fingerprint(request: Request) -> str:
     )
     return hashlib.sha256(blob.encode()).hexdigest()
 
+
+
+class RoutingProvider:
+    """Sends each request to the provider registered for its model name."""
+
+    def __init__(self, routes: dict[str, Provider]):
+        self.routes = routes
+
+    async def complete(self, request: Request) -> Response:
+        try:
+            provider = self.routes[request.model]
+        except KeyError:
+            raise ProviderError(f"no provider for model {request.model!r}") from None
+        return await provider.complete(request)
+
+
+_WORD = re.compile(r"[a-z0-9]{4,}")
+
+
+class FakeJudge:
+    """Offline stand-in for a judge model: scores the share of the rubric's
+    keywords (words of 4+ letters or digits) that appear in the answer.
+
+    It is a keyword heuristic, so it is fooled by negation ("no refunds") and
+    paraphrase. That is deliberate: it gives tests and demos a deterministic
+    judge that is wrong in realistic ways, which the agreement command can
+    measure. It says nothing about how a real model judge would do.
+    """
+
+    async def complete(self, request: Request) -> Response:
+        from .judge import parse_judge_prompt  # local import: judge imports this module
+
+        rubric, answer = parse_judge_prompt(request.prompt)
+        keywords = set(_WORD.findall(rubric.lower()))
+        have = set(_WORD.findall(answer.lower()))
+        score = len(keywords & have) / len(keywords) if keywords else 0.0
+        text = json.dumps({"score": round(score, 3), "reason": f"{len(keywords & have)} of {len(keywords)} rubric keywords present"})
+        return Response(text, count_tokens(request.prompt), count_tokens(text))

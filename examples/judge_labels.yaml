@@ -1,0 +1,31 @@
+# Human labels for the offline fake judge. Written for this repository (original text, CC0).
+# The fake judge is a keyword heuristic, so its rubric is a keyword list: it scores the
+# share of these words (4+ letters) found in the answer. A real judge would take prose.
+rubric: "refund receipt thirty days"
+model: fake-judge
+pass_score: 0.75
+items:
+  - {id: 1, input: "Can I return my order?", human: pass, output: "Yes, you can get a refund if you show the receipt within thirty days."}
+  - {id: 2, input: "Can I return my order?", human: pass, output: "A refund is possible with your receipt, for thirty days after purchase."}
+  - {id: 3, input: "Can I return my order?", human: pass, output: "Bring the receipt and we will issue a refund; the window is thirty days."}
+  - {id: 4, input: "Can I return my order?", human: pass, output: "Refunds need a receipt and must be requested inside thirty days."}
+  - {id: 5, input: "Can I return my order?", human: pass, output: "Your refund will be processed when you provide the receipt, up to thirty days later."}
+  - {id: 6, input: "Can I return my order?", human: pass, output: "Return it within thirty days with your receipt and you get a full refund."}
+  - {id: 7, input: "Can I return my order?", human: pass, output: "Money back is possible if you bring proof of purchase within a month."}
+  - {id: 8, input: "Can I return my order?", human: pass, output: "We refund purchases when the receipt is shown, for up to 30 days."}
+  - {id: 9, input: "Can I return my order?", human: fail, output: "Please contact support."}
+  - {id: 10, input: "Can I return my order?", human: fail, output: "We cannot discuss returns here."}
+  - {id: 11, input: "Can I return my order?", human: fail, output: "Our store opens at nine on weekdays."}
+  - {id: 12, input: "Can I return my order?", human: fail, output: "Yes, a refund is possible."}
+  - {id: 13, input: "Can I return my order?", human: fail, output: "You need a receipt."}
+  - {id: 14, input: "Can I return my order?", human: fail, output: "Refund requests are answered in thirty days."}
+  - {id: 15, input: "Can I return my order?", human: fail, output: "We never give a refund, but keep your receipt for thirty days anyway."}
+  - {id: 16, input: "Can I return my order?", human: fail, output: "There is no refund and no receipt reprint; thirty days of silence follows."}
+  - {id: 17, input: "Can I return my order?", human: fail, output: "Shipping takes five days."}
+  - {id: 18, input: "Can I return my order?", human: fail, output: ""}
+  - {id: 19, input: "Can I return my order?", human: pass, output: "REFUND: yes. RECEIPT: required. THIRTY DAYS from the purchase."}
+  - {id: 20, input: "Can I return my order?", human: fail, output: "Receipts, refunds and days are words."}
+  - {id: 21, input: "Can I return my order?", human: pass, output: "Yes - bring your receipt, and the refund is yours if it has been under thirty days."}
+  - {id: 22, input: "Can I return my order?", human: fail, output: "Thirty days."}
+  - {id: 23, input: "Can I return my order?", human: pass, output: "Refunds are fine with a receipt. The limit is thirty days."}
+  - {id: 24, input: "Can I return my order?", human: fail, output: "Sorry, refunds ended; the receipt is useless after thirty days."}

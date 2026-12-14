@@ -162,6 +162,8 @@ def _validate_grader(c: _Collector, path: tuple, g: Any) -> None:
     if t == "llm_judge":
         if "rubric" in g and not (isinstance(g["rubric"], str) and g["rubric"].strip()):
             c.add(path + ("rubric",), "must be non-empty text")
+        if "model" in g and not (isinstance(g["model"], str) and g["model"].strip()):
+            c.add(path + ("model",), "must be non-empty text")
         ps = g.get("pass_score")
         if "pass_score" in g and not (isinstance(ps, (int, float)) and not isinstance(ps, bool) and 0 <= ps <= 1):
             c.add(path + ("pass_score",), "must be a number between 0 and 1")

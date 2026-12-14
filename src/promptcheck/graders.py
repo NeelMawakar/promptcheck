@@ -317,7 +317,7 @@ def load_functions(suite: Suite, search_dir: Path | None = None) -> dict[str, Ca
 
 
 def grade_results(suite: Suite, results: list[RunResult], fns: dict[str, Callable] | None = None) -> list[JobGrade]:
-    """Grade every result. `llm_judge` graders are skipped here (a later item)."""
+    """Grade every result. `llm_judge` checks are async and graded by judge.grade_judges."""
     fns = fns or {}
     cases = {c.id: c for c in suite.cases}
     grades: list[JobGrade] = []

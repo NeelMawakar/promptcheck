@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders and paired comparison with bootstrap intervals work; the LLM judge is next. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, and paired comparison with bootstrap intervals work; the HTML report is next. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -42,7 +42,7 @@ A job passes when every entry in its case's `expect` list passes; `run` prints P
 - `regex`: `pattern`, optional `flags` (`i`, `m`, `s`). It searches; patterns use Python's `re`, so `$` also matches before a trailing newline and `\d` matches Unicode digits; use `\Z` for a strict end. The same applies to the `pattern` keyword in schemas (the specification says ECMA-262).
 - `json_schema`: parses the output as JSON (one Markdown code fence that is the whole output is accepted; text around it is not; `NaN` and `Infinity` are rejected) and checks it against `schema`. The checker is hand-written and supports `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`/`maxItems`, `minimum`/`maximum` (and exclusive forms), `minLength`/`maxLength`, `pattern`, `anyOf`/`allOf`/`oneOf`/`not`. Any other keyword (`$ref`, `if`, `format`, ...) is a validation error, not silently ignored.
 - `python`: `function: "module:name"`. The function gets `(output)` or `(output, vars)` and returns a bool or `(bool, reason)`. The module is imported from the case file's folder, which is added to `sys.path` for the whole process (a file there named like a standard module can shadow it, and two case files sharing a module name in one process collide). Required positional parameters are counted: `(output)` or `(output, vars)`; parameters with defaults are never filled. This runs your code: only use case files you trust. An exception inside the function fails that check; a module that cannot be imported stops the run before any model call.
-- `llm_judge` is validated but not graded yet; a job whose only graders are judges shows PASS vacuously until the judge item lands.
+- `llm_judge`: `rubric` (text), optional `model` (default `fake-judge`) and `pass_score` (0 to 1, default 0.5). The judge gets the rubric, the rendered prompt and the output, and must reply with JSON `{"score": 0..1, "reason": "..."}`; the check passes when `score >= pass_score`. The first JSON object with a `score` in the reply is used, so prose or a code fence around it is fine. A judge call that fails (after the usual retries) or replies with something unusable **fails** the check with the reason; it never passes silently. Judge calls go through the response cache. Only the offline `fake-judge` exists so far: a keyword heuristic that scores the share of the rubric's words (4+ letters) found in the output, so write its rubric as a keyword list. It is fooled by negation and paraphrase on purpose; it makes the pipeline testable and says nothing about real judge models. Judge tokens and cost are not recorded yet. A malicious output could try to instruct a real judge; the prompt tells it to ignore instructions in the answer, which reduces but does not remove that risk.
 
 ## Storage and cache
 
@@ -52,6 +52,16 @@ A job passes when every entry in its case's `expect` list passes; `run` prints P
 - Only successful responses are cached. `--no-cache` always calls the provider (the run is still recorded); `promptcheck runs --clear-cache` empties the cache.
 - **Cost:** promptcheck ships no price table. Pass `--price-in` and `--price-out` (dollars per million tokens) and it multiplies. Cache hits cost $0 but keep their token counts. The fake provider's tokens are word counts, not real tokens.
 - An unreadable file or a database from a newer schema version , or a SQLite file that holds other tables, is refused with an error rather than modified. A run interrupted with Ctrl-C is removed from the store.
+
+## Can you trust the judge?
+
+```
+promptcheck judge-eval examples/judge_labels.yaml [--min-kappa 0.6]
+```
+
+The label file holds a `rubric`, optional `model` and `pass_score`, and `items` with `id`, `input`, `output` and a human `human: pass|fail`. The command runs the judge on every item and prints the confusion matrix, accuracy with a bootstrap interval, the accuracy of always guessing the majority label (the number to beat), Cohen's kappa (agreement beyond chance; 1 is perfect, 0 is chance, undefined if everything is one class) and the ids where judge and human disagree. A judge call that fails counts as a fail verdict and is noted. `--min-kappa` exits 1 below the threshold. Fewer than 30 items prints a warning.
+
+Measured on the shipped file with the offline fake judge (`promptcheck judge-eval examples/judge_labels.yaml`, 2026-12-14): 24 items, accuracy 0.792 (CI 0.625 to 0.958), majority baseline 0.542, kappa 0.589; it disagrees with the human on items 7 and 24 (paraphrase, negation-like wording it cannot read) and 14, 15, 16. These numbers describe a keyword heuristic on 24 hand-written items, not any real model.
 
 ## Comparing runs
 

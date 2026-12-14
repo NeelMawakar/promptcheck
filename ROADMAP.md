@@ -9,7 +9,7 @@ Work goes in order. Each item ships with tests and documentation. The project is
 - [x] **Storage and cache.** Runs, outputs, tokens and cost in SQLite. Cached responses keyed by the full request.
 - [x] **Deterministic graders.** Exact, regex, JSON schema and Python function.
 - [x] **Comparison.** Paired per-case results between two runs with bootstrap confidence intervals, checked against known distributions.
-- [ ] **LLM judge.** A rubric grader, plus a command that measures its agreement with human labels.
+- [x] **LLM judge.** A rubric grader, plus a command that measures its agreement with human labels.
 - [ ] **HTML report.** One self-contained file showing improved, regressed and unchanged cases with output diffs.
 - [ ] **GitHub Action.** Compare a pull request with main and fail on a regression beyond the threshold.
 - [ ] **Worked example.** A small original dataset that runs offline from a fresh clone in under five minutes.
