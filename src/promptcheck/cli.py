@@ -5,11 +5,15 @@ import argparse
 import asyncio
 import json
 import sys
+import time
 
 from . import __version__
 from .cases import CaseFileError, load
 from .providers import FakeProvider
 from .runner import RunConfig, run_suite
+from .store import CachedProvider, Pricing, Store, StoreError
+
+DEFAULT_DB = ".promptcheck/promptcheck.db"
 
 
 def _validate(paths: list[str]) -> int:
@@ -41,11 +45,41 @@ def _run(args: argparse.Namespace) -> int:
     if suite.model != "fake":
         print(f"error: model {suite.model!r} has no provider yet; only 'fake' is available", file=sys.stderr)
         return 2
-    results = asyncio.run(run_suite(suite, FakeProvider(), config))
+    try:
+        store = Store(args.db)
+    except StoreError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    with store:
+        provider = FakeProvider() if args.no_cache else CachedProvider(FakeProvider(), store)
+        pricing = Pricing(args.price_in, args.price_out)
+        run_id = store.start_run(suite.name, suite.model, suite.prompt, config)
+        results = asyncio.run(run_suite(suite, provider, config))
+        store.finish_run(run_id, results, pricing)
+        summary = store.list_runs(1)[0]
     for r in results:
         status = "ok" if r.ok else f"ERROR {r.error}"
         print(f"{r.case_id}#{r.repeat}\t{status}\t{r.attempts} attempt(s)\t{json.dumps(r.output) if r.output is not None else ''}")
+    print(f"run {run_id}: {summary.jobs} jobs, {summary.errors} errors, {summary.cache_hits} cache hits, "
+          f"{summary.input_tokens}+{summary.output_tokens} tokens, ${summary.cost_usd:.4f}")
     return 0 if all(r.ok for r in results) else 1
+
+
+def _runs(args: argparse.Namespace) -> int:
+    try:
+        store = Store(args.db)
+    except StoreError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    with store:
+        if args.clear_cache:
+            print(f"cleared {store.cache_clear()} cached responses")
+            return 0
+        for s in store.list_runs(args.limit):
+            when = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(s.started_at))
+            print(f"{s.id}\t{when} UTC\t{s.suite}\t{s.model}\t{s.jobs} jobs\t{s.errors} errors\t"
+                  f"{s.cache_hits} cached\t${s.cost_usd:.4f}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -60,11 +94,21 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--retries", type=int, default=2)
     r.add_argument("--timeout", type=float, default=30.0, help="seconds per attempt")
     r.add_argument("--backoff", type=float, default=0.5, help="base retry delay in seconds")
+    r.add_argument("--db", default=DEFAULT_DB, help="SQLite file for runs and cache (default %(default)s)")
+    r.add_argument("--no-cache", action="store_true", help="always call the provider; still records the run")
+    r.add_argument("--price-in", type=float, default=0.0, help="dollars per million input tokens")
+    r.add_argument("--price-out", type=float, default=0.0, help="dollars per million output tokens")
+    h = sub.add_parser("runs", help="list stored runs, or clear the response cache")
+    h.add_argument("--db", default=DEFAULT_DB)
+    h.add_argument("--limit", type=int, default=20)
+    h.add_argument("--clear-cache", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "validate":
         return _validate(args.files)
     if args.command == "run":
         return _run(args)
+    if args.command == "runs":
+        return _runs(args)
     return 2  # unreachable: argparse requires a command
 
 
