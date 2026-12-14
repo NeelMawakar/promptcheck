@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, and the deterministic graders work; comparison and the LLM judge are next. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders and paired comparison with bootstrap intervals work; the LLM judge is next. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -52,6 +52,17 @@ A job passes when every entry in its case's `expect` list passes; `run` prints P
 - Only successful responses are cached. `--no-cache` always calls the provider (the run is still recorded); `promptcheck runs --clear-cache` empties the cache.
 - **Cost:** promptcheck ships no price table. Pass `--price-in` and `--price-out` (dollars per million tokens) and it multiplies. Cache hits cost $0 but keep their token counts. The fake provider's tokens are word counts, not real tokens.
 - An unreadable file or a database from a newer schema version , or a SQLite file that holds other tables, is refused with an error rather than modified. A run interrupted with Ctrl-C is removed from the store.
+
+## Comparing runs
+
+```
+promptcheck run examples/summarizer.yaml      # run 1 (baseline)
+# ...edit the prompt, then:
+promptcheck run examples/summarizer.yaml      # run 2
+promptcheck compare 1 2 [--fail-below 0.05]
+```
+
+Each case's score is its pass rate over its repeats (an errored job is a failure). Cases are paired by id; `compare` lists the improved and regressed ones, names any case present in only one run (they are not compared), and reports the mean change in pass rate with a percentile bootstrap interval (`--confidence`, default 0.95; `--resamples`, default 10000; `--seed`, default 0, so output is reproducible). The unit of resampling is the case. "Improved" and "regressed" are per-case labels from raw pass rates; the interval, not the label, tells you whether the overall change is more than noise. With few cases the interval is wide: with 2 cases it can only be one of a handful of values. `--fail-below X` exits 1 when the whole interval lies below `-X`. Runs should use the same case ids; comparing runs of different prompts is the point, comparing different suites is allowed but only shared ids count. Exit code 2: unknown run or no shared cases.
 
 ## Case files
 

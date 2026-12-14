@@ -38,3 +38,6 @@ A Python grader raising, or returning a non-bool, fails that job with the reason
 
 ## Errored jobs fail
 A job with no output (timeout, provider error) records one failed grade at index -1 instead of being skipped, so pass rates cannot be inflated by dropping failures.
+
+## Comparison: resample cases, percentile bootstrap, no per-case p-values
+The statistic is the mean of per-case pass-rate differences, and the bootstrap resamples cases (not individual repeats), because repeats of a case are correlated and the cases are the sample of "inputs we care about". We use the plain percentile interval: it is simple to explain and tested against known distributions (normal-theory width, binomial width, about 95% coverage at n=30). It undercovers slightly for small n; BCa would fix that but needs a jackknife and is harder to justify to a reader. Per-case labels (improved/regressed) are raw differences without a test, because a per-case test needs many repeats; the overall interval is where noise is accounted for. The RNG is seeded (default 0) so CI results do not flake; the trade-off is that the seed is a hidden degree of freedom, so it is a flag. An errored job counts as a failure rather than being dropped, so an outage reads as a regression instead of vanishing.
