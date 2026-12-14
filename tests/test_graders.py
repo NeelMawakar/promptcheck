@@ -192,3 +192,35 @@ def test_cli_bad_python_grader_fails_before_any_run(tmp_path, capsys):
     assert main(["run", write_case(tmp_path, "[{type: python, function: 'ghost:f'}]"), "--db", str(db)]) == 2
     assert "cannot load grader" in capsys.readouterr().err
     assert not db.exists()  # nothing was run or stored
+
+
+def test_grader_calling_sys_exit_is_a_failed_check():
+    s = suite("[{type: python, function: 'mygraders:exits'}]")
+    g = grade_results(s, [result("o")], load_functions(s, FIX))
+    assert not g[0].passed and "SystemExit" in g[0].detail
+
+
+def test_default_parameter_is_not_given_vars():
+    s = suite("[{type: python, function: 'mygraders:with_default'}]")
+    assert grade_results(s, [result("o")], load_functions(s, FIX))[0].passed
+
+
+@pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity"])
+def test_non_standard_json_constants_are_rejected(text):
+    assert not grade_json_schema(text, {"schema": {"type": "number"}}).passed
+
+
+def test_deeply_nested_output_fails_instead_of_crashing():
+    g = grade_json_schema("[" * 100000, {"schema": {}})
+    assert not g.passed and "nested too deeply" in g.detail
+
+
+def test_deeply_nested_schema_is_a_validation_problem():
+    from promptcheck.cases import _Collector, _validate_grader
+
+    deep: dict = {}
+    for _ in range(3000):
+        deep = {"items": deep}
+    c = _Collector(None)
+    _validate_grader(c, ("g",), {"type": "json_schema", "schema": deep})
+    assert [p.message for p in c.problems] == ["schema is nested too deeply"]

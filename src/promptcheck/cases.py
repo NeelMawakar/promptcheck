@@ -149,7 +149,11 @@ def _validate_grader(c: _Collector, path: tuple, g: Any) -> None:
                 c.add(path + (opt,), "must be true or false")
     if t == "json_schema" and "schema" in g:
         from .graders import schema_problems  # local import: graders imports this module
-        for msg in schema_problems(g["schema"]):
+        try:
+            problems = schema_problems(g["schema"])
+        except RecursionError:
+            problems = ["schema is nested too deeply"]
+        for msg in problems:
             c.add(path + ("schema",), msg)
     if t == "python" and "function" in g:
         f = g["function"]

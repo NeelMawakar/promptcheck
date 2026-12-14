@@ -221,7 +221,10 @@ def parse_json_output(text: str) -> Any:
     accepted because models add it unasked; anything else must be pure JSON."""
     body = text.strip()
     m = _FENCE.match(body)
-    return json.loads(m.group(1) if m else body)
+    def reject(token: str):
+        raise ValueError(f"{token} is not valid JSON")
+
+    return json.loads(m.group(1) if m else body, parse_constant=reject)
 
 
 # --- graders ----------------------------------------------------------------
@@ -249,7 +252,12 @@ def grade_json_schema(output: str, spec: dict) -> Grade:
         value = parse_json_output(output)
     except ValueError as e:
         return Grade(False, f"output is not valid JSON ({e})")
-    errs = schema_errors(value, spec["schema"])
+    except RecursionError:
+        return Grade(False, "output is nested too deeply to parse")
+    try:
+        errs = schema_errors(value, spec["schema"])
+    except RecursionError:
+        return Grade(False, "output is nested too deeply to check")
     return Grade(True, "") if not errs else Grade(False, "; ".join(errs[:3]) + (f" (+{len(errs) - 3} more)" if len(errs) > 3 else ""))
 
 
@@ -269,9 +277,11 @@ def grade_python(output: str, spec: dict, case_vars: dict, fn: Callable) -> Grad
     """Call fn(output) or fn(output, vars). It may return a bool, or
     (bool, reason). An exception is a failed check, not a crashed run."""
     try:
-        takes_vars = len(inspect.signature(fn).parameters) >= 2
+        required = [p for p in inspect.signature(fn).parameters.values()
+                    if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is p.empty]
+        takes_vars = len(required) >= 2  # parameters with defaults are never filled with `vars`
         result = fn(output, dict(case_vars)) if takes_vars else fn(output)
-    except Exception as e:
+    except (Exception, SystemExit) as e:  # a grader calling sys.exit() must not end the run
         return Grade(False, f"{spec['function']} raised {type(e).__name__}: {e}")
     if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], bool) and isinstance(result[1], str):
         return Grade(result[0], result[1])

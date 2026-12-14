@@ -12,3 +12,12 @@ def explodes(output):
 
 def wrong_return(output):
     return "yes"
+
+
+def exits(output):
+    import sys
+    sys.exit(0)
+
+
+def with_default(output, strict=False):
+    return strict is False
