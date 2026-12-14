@@ -132,7 +132,7 @@ def test_cache_clear():
 
 def test_cli_run_caches_and_lists(tmp_path, capsys):
     f = tmp_path / "c.yaml"
-    f.write_text('name: t\nmodel: fake\nprompt: "{{x}}"\ncases:\n  - {id: a, vars: {x: hi}, expect: [{type: exact, value: y}]}\n')
+    f.write_text('name: t\nmodel: fake\nprompt: "{{x}}"\ncases:\n  - {id: a, vars: {x: hi}, expect: [{type: regex, pattern: echo}]}\n')
     db = str(tmp_path / "db.sqlite")
     assert main(["run", str(f), "--db", db, "--price-in", "10"]) == 0
     assert "0 cache hits" in capsys.readouterr().out
@@ -150,14 +150,14 @@ def test_cli_bad_db(tmp_path, capsys):
     junk = tmp_path / "j.db"
     junk.write_text("x" * 500)
     f = tmp_path / "c.yaml"
-    f.write_text('name: t\nmodel: fake\nprompt: "p"\ncases:\n  - {id: a, vars: {}, expect: [{type: exact, value: y}]}\n')
+    f.write_text('name: t\nmodel: fake\nprompt: "p"\ncases:\n  - {id: a, vars: {}, expect: [{type: regex, pattern: echo}]}\n')
     assert main(["run", str(f), "--db", str(junk)]) == 2
     assert "not a usable" in capsys.readouterr().err
 
 
 def _ok_file(tmp_path):
     f = tmp_path / "c.yaml"
-    f.write_text('name: t\nmodel: fake\nprompt: "p"\ncases:\n  - {id: a, vars: {}, expect: [{type: exact, value: y}]}\n')
+    f.write_text('name: t\nmodel: fake\nprompt: "p"\ncases:\n  - {id: a, vars: {}, expect: [{type: regex, pattern: echo}]}\n')
     return str(f)
 
 

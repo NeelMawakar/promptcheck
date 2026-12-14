@@ -29,3 +29,12 @@ Runs, results and cache are plain tables; stored results are written in one tran
 
 ## No built-in price table
 Prices change and a stale table would silently produce wrong cost figures, so cost comes from user-supplied `--price-in/--price-out`. Cache hits are recorded as cost 0 with their original tokens.
+
+## Own JSON Schema subset, strict about the rest
+Using the `jsonschema` library would add a dependency and hide the logic; the full specification (`$ref`, `format`, dialects) is far larger than what output checking needs. We implement a documented subset and reject unknown keywords when the case file is validated. The alternative, ignoring them, makes a check that looks strict silently pass. Booleans are never numbers and `1` never equals `true` in `enum`/`const`, unlike Python's `==`.
+
+## A grader that crashes is a failed check
+A Python grader raising, or returning a non-bool, fails that job with the reason. It does not abort the run: one bad edge case should not hide the other results. But an import error is a setup error, found before any model call so no money is spent on a run that cannot be graded.
+
+## Errored jobs fail
+A job with no output (timeout, provider error) records one failed grade at index -1 instead of being skipped, so pass rates cannot be inflated by dropping failures.

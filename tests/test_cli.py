@@ -33,7 +33,7 @@ def test_module_entry_point():
 def test_run_prints_one_line_per_attempt_group(tmp_path, capsys):
     assert main(["run", str(EX), "--db", str(tmp_path / "t.db")]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 5 and lines[-1].startswith('run 1: 4 jobs') and lines[0].startswith('cat#0\tok\t1 attempt(s)\t"echo: Summarize')
+    assert len(lines) == 6 and lines[-2] == 'graded: 4/4 jobs passed' and lines[-1].startswith('run 1: 4 jobs') and lines[0].startswith('cat#0\tok\t1 attempt(s)\t"echo: Summarize')
 
 
 def test_run_rejects_unknown_model_and_bad_config(tmp_path, capsys):
@@ -46,9 +46,9 @@ def test_run_rejects_unknown_model_and_bad_config(tmp_path, capsys):
 def test_run_exit_codes_and_escaped_output(tmp_path, capsys):
     f = tmp_path / "s.yaml"
     f.write_text(EX.read_text().replace("model: fake", 'model: fake\nparams: {fake_response: "a\\nb"}'))
-    assert main(["run", str(f), "--db", str(tmp_path / "t.db")]) == 0
+    assert main(["run", str(f), "--db", str(tmp_path / "t.db")]) == 1  # graders fail on "a\nb", so the exit code is 1
     out = capsys.readouterr().out
-    assert '"a\\nb"' in out and len(out.splitlines()) == 5
+    assert '"a\\nb"' in out and len(out.splitlines()) == 6
     f.write_text("name: x\n")
     assert main(["run", str(f), "--db", str(tmp_path / "t.db")]) == 2  # broken setup is not a prompt failure
     f.write_text(EX.read_text().replace("model: fake", "model: fake\nparams: {fake_latency: 1}"))

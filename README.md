@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, and SQLite storage with a response cache work; grading and comparison are next. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, and the deterministic graders work; comparison and the LLM judge are next. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -34,6 +34,16 @@ promptcheck run examples/summarizer.yaml   # second time: every job is a cache h
 promptcheck runs                           # list stored runs
 ```
 
+## Graders
+
+A job passes when every entry in its case's `expect` list passes; `run` prints PASS or FAIL with the reason per job, stores each grade, and exits 1 if any job failed or errored.
+
+- `exact`: `value`, optional `ignore_case` (Unicode case folding) and `strip` (trim both sides).
+- `regex`: `pattern`, optional `flags` (`i`, `m`, `s`). It searches; anchor with `^...$` for a full match.
+- `json_schema`: parses the output as JSON (one surrounding Markdown code fence is accepted) and checks it against `schema`. The checker is hand-written and supports `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`/`maxItems`, `minimum`/`maximum` (and exclusive forms), `minLength`/`maxLength`, `pattern`, `anyOf`/`allOf`/`oneOf`/`not`. Any other keyword (`$ref`, `if`, `format`, ...) is a validation error, not silently ignored.
+- `python`: `function: "module:name"`. The function gets `(output)` or `(output, vars)` and returns a bool or `(bool, reason)`. The module is imported from the case file's folder, so graders can sit beside the cases. This runs your code: only use case files you trust. An exception inside the function fails that check; a module that cannot be imported stops the run before any model call.
+- `llm_judge` is validated but not graded yet.
+
 ## Storage and cache
 
 `run` records every run and job result in a SQLite file (`.promptcheck/promptcheck.db`, override with `--db`; the folder is git-ignored). Each result keeps output, error, attempts, seconds, tokens, cost and whether it came from the cache.
@@ -57,7 +67,7 @@ cases:
       - {type: regex, pattern: "cat", flags: i}
 ```
 
-Grader types: `exact`, `regex`, `json_schema`, `python` (`module:function`), `llm_judge`. `validate` reports every problem at once with its line, for example an unknown grader, a duplicate id, a prompt variable a case does not define, or an invalid regular expression. Graders are checked for shape here and implemented in later roadmap items.
+Grader types: `exact`, `regex`, `json_schema`, `python` (`module:function`), `llm_judge`. `validate` reports every problem at once with its line, for example an unknown grader, a duplicate id, a prompt variable a case does not define, or an invalid regular expression. 
 
 ## Running
 

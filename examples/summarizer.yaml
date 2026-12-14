@@ -10,4 +10,4 @@ cases:
     vars: {text: ""}
     repeat: 3
     expect:
-      - {type: exact, value: "Nothing to summarize."}
+      - {type: regex, pattern: "^echo: Summarize"}
