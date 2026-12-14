@@ -4,7 +4,7 @@ Work goes in order. Each item ships with tests and documentation. The project is
 
 ## Version 1
 
-- [ ] **Foundation.** Package, command line, CI, case file format with clear validation errors.
+- [x] **Foundation.** Package, command line, CI, case file format with clear validation errors.
 - [ ] **Runner.** Async execution with concurrency limits, retries, timeouts, and the offline fake provider.
 - [ ] **Storage and cache.** Runs, outputs, tokens and cost in SQLite. Cached responses keyed by the full request.
 - [ ] **Deterministic graders.** Exact, regex, JSON schema and Python function.
