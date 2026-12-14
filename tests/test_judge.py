@@ -10,7 +10,7 @@ from promptcheck.judge import (JudgeReplyError, LabelFileError, agreement, build
 from promptcheck.providers import FakeProvider, ProviderError
 from promptcheck.runner import RunConfig, RunResult
 
-LABELS = Path(__file__).parent.parent / "examples" / "judge_labels.yaml"
+LABELS = Path(__file__).parent.parent / "examples" / "judge" / "labels.yaml"
 
 
 # --- verdict parsing --------------------------------------------------------

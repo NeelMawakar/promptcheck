@@ -56,12 +56,12 @@ A job passes when every entry in its case's `expect` list passes; `run` prints P
 ## Can you trust the judge?
 
 ```
-promptcheck judge-eval examples/judge_labels.yaml [--min-kappa 0.6]
+promptcheck judge-eval examples/judge/labels.yaml [--min-kappa 0.6]
 ```
 
 The label file holds a `rubric`, optional `model` and `pass_score`, and `items` with `id`, `input`, `output` and a human `human: pass|fail`. The command runs the judge on every item and prints the confusion matrix, accuracy with a bootstrap interval, the accuracy of always guessing the majority label (the number to beat), Cohen's kappa (agreement beyond chance; 1 is perfect, 0 is chance, undefined if everything is one class) and the ids where judge and human disagree. A judge call that fails counts as a fail verdict and is noted. `--min-kappa` exits 1 below the threshold. Fewer than 30 items prints a warning.
 
-Measured on the shipped file with the offline fake judge (`promptcheck judge-eval examples/judge_labels.yaml`, 2026-12-14): 24 items, accuracy 0.792 (CI 0.625 to 0.958), majority baseline 0.542, kappa 0.589; it disagrees with the human on items 7 and 24 (paraphrase, negation-like wording it cannot read) and 14, 15, 16. These numbers describe a keyword heuristic on 24 hand-written items, not any real model.
+Measured on the shipped file with the offline fake judge (`promptcheck judge-eval examples/judge/labels.yaml`, 2026-12-14): 24 items, accuracy 0.792 (CI 0.625 to 0.958), majority baseline 0.542, kappa 0.589; it disagrees with the human on items 7 and 24 (paraphrase, negation-like wording it cannot read) and 14, 15, 16. These numbers describe a keyword heuristic on 24 hand-written items, not any real model.
 
 ## Comparing runs
 
