@@ -8,6 +8,9 @@ import sys
 import time
 
 from . import __version__
+from pathlib import Path
+
+from .graders import GraderSetupError, grade_results, job_passed, load_functions
 from .cases import CaseFileError, load
 from .providers import FakeProvider
 from .runner import RunConfig, run_suite
@@ -46,8 +49,9 @@ def _run(args: argparse.Namespace) -> int:
         print(f"error: model {suite.model!r} has no provider yet; only 'fake' is available", file=sys.stderr)
         return 2
     try:
+        fns = load_functions(suite, Path(args.file).resolve().parent)
         store = Store(args.db)
-    except StoreError as e:
+    except (GraderSetupError, StoreError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     with store:
@@ -61,16 +65,26 @@ def _run(args: argparse.Namespace) -> int:
         try:
             results = asyncio.run(run_suite(suite, provider, config))
             store.finish_run(run_id, results, pricing)
+            grades = grade_results(suite, results, fns)
+            store.save_grades(run_id, grades)
         except BaseException:
             store.discard_run(run_id)  # interrupted or failed: leave no empty run behind
             raise
         summary = store.summary(run_id)
+    failed = 0
     for r in results:
         status = "ok" if r.ok else f"ERROR {r.error}"
-        print(f"{r.case_id}#{r.repeat}\t{status}\t{r.attempts} attempt(s)\t{json.dumps(r.output) if r.output is not None else ''}")
+        mine = [g for g in grades if g.case_id == r.case_id and g.repeat == r.repeat]
+        if job_passed(grades, r.case_id, r.repeat):
+            verdict = "PASS"
+        else:
+            failed += 1
+            verdict = "FAIL: " + "; ".join(f"[{g.type}] {g.detail}" for g in mine if not g.passed)
+        print(f"{r.case_id}#{r.repeat}\t{status}\t{r.attempts} attempt(s)\t{json.dumps(r.output) if r.output is not None else ''}\t{verdict}")
+    print(f"graded: {len(results) - failed}/{len(results)} jobs passed")
     print(f"run {run_id}: {summary.jobs} jobs, {summary.errors} errors, {summary.cache_hits} cache hits, "
           f"{summary.input_tokens}+{summary.output_tokens} tokens, ${summary.cost_usd:.4f}")
-    return 0 if all(r.ok for r in results) else 1
+    return 0 if failed == 0 else 1
 
 
 def _runs(args: argparse.Namespace) -> int:

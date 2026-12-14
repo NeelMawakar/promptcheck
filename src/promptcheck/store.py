@@ -15,6 +15,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .graders import JobGrade
 from .providers import Provider, Request, Response, request_fingerprint
 from .runner import RunConfig, RunResult
 
@@ -43,6 +44,16 @@ CREATE TABLE IF NOT EXISTS results (
   cost_usd REAL,
   cached INTEGER NOT NULL,
   PRIMARY KEY (run_id, case_id, repeat)
+);
+CREATE TABLE IF NOT EXISTS grades (
+  run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  case_id TEXT NOT NULL,
+  repeat INTEGER NOT NULL,
+  idx INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  passed INTEGER NOT NULL,
+  detail TEXT NOT NULL,
+  PRIMARY KEY (run_id, case_id, repeat, idx)
 );
 CREATE TABLE IF NOT EXISTS cache (
   key TEXT PRIMARY KEY,
@@ -168,6 +179,19 @@ class Store:
         with self.db:
             self.db.executemany("INSERT INTO results VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
             self.db.execute("UPDATE runs SET finished_at = ? WHERE id = ?", (time.time(), run_id))
+
+    def save_grades(self, run_id: int, grades: list[JobGrade]) -> None:
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO grades VALUES (?,?,?,?,?,?,?)",
+                [(run_id, g.case_id, g.repeat, g.index, g.type, int(g.passed), g.detail) for g in grades],
+            )
+
+    def grades(self, run_id: int) -> list[JobGrade]:
+        rows = self.db.execute(
+            "SELECT case_id, repeat, idx, type, passed, detail FROM grades WHERE run_id = ? ORDER BY rowid", (run_id,)
+        ).fetchall()
+        return [JobGrade(c, r, i, t, bool(p), d) for c, r, i, t, p, d in rows]
 
     def results(self, run_id: int) -> list[RunResult]:
         if not self.db.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone():
