@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -62,12 +61,12 @@ def parse_verdict(text: str) -> tuple[float, str]:
     while pos != -1:
         try:
             obj, _ = dec.raw_decode(text, pos)
-        except ValueError:
+        except (ValueError, RecursionError):
             obj = None
         if isinstance(obj, dict) and "score" in obj:
             s = obj["score"]
-            if isinstance(s, bool) or not isinstance(s, (int, float)) or not math.isfinite(s) or not 0 <= s <= 1:
-                raise JudgeReplyError(f"score must be a number between 0 and 1, got {s!r}")
+            if isinstance(s, bool) or not isinstance(s, (int, float)) or not 0 <= s <= 1:  # NaN fails this too
+                raise JudgeReplyError("score must be a number between 0 and 1")
             return float(s), str(obj.get("reason", ""))
         pos = text.find("{", pos + 1)
     raise JudgeReplyError("no JSON object with a 'score' in the judge's reply")
@@ -76,14 +75,19 @@ def parse_verdict(text: str) -> tuple[float, str]:
 async def judge_one(provider: Provider, model: str, rubric: str, task_input: str, answer: str,
                     config: RunConfig, gate: asyncio.Semaphore) -> tuple[float, str] | str:
     """Returns (score, reason), or an error message if the judge failed."""
-    req = Request(model=model, prompt=build_judge_prompt(rubric, task_input, answer))
-    resp, error, _ = await complete_with_retries(provider, req, config, gate)
-    if resp is None:
-        return f"judge call failed: {error}"
-    try:
-        return parse_verdict(resp.text)
-    except JudgeReplyError as e:
-        return f"unusable judge reply: {e}"
+    prompt = build_judge_prompt(rubric, task_input, answer)
+    problem = "unknown error"
+    for attempt in range(config.retries + 1):
+        # `sample` is part of the cache key: an unusable reply is cached like any
+        # response, so each retry asks under a new key instead of replaying it.
+        resp, error, _ = await complete_with_retries(provider, Request(model=model, prompt=prompt, sample=attempt), config, gate)
+        if resp is None:
+            return f"judge call failed: {error}"
+        try:
+            return parse_verdict(resp.text)
+        except JudgeReplyError as e:
+            problem = f"unusable judge reply: {e}"
+    return problem
 
 
 async def grade_judges(suite: Suite, results: list[RunResult], provider: Provider,

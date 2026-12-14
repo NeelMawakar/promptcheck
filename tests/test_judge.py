@@ -235,3 +235,21 @@ def test_validate_rejects_bad_judge_model(tmp_path, capsys):
     f = write(tmp_path, SUITE.replace("model: fake-judge", "model: ''"))
     assert main(["validate", str(f)]) == 1
     assert "must be non-empty text" in capsys.readouterr().err
+
+
+def test_huge_and_deeply_nested_replies_fail_closed_without_crashing():
+    for text in ['{"score": ' + "9" * 400 + "}", '{"score": 0.5, "x": ' + "[" * 100000 + "}"]:
+        with pytest.raises(JudgeReplyError):
+            parse_verdict(text)
+
+
+def test_unusable_reply_is_retried_under_a_new_cache_key(tmp_path):
+    from promptcheck.store import CachedProvider, Store
+    replies = iter(["prose only", '{"score": 1}'])
+    inner = FakeProvider(responder=lambda r: next(replies))
+    with Store(tmp_path / "c.db") as store:
+        p = CachedProvider(inner, store)
+        g = grade(p, res=results(1), config=RunConfig(retries=1), suite=make_suite(tmp_path))
+        assert g[0].passed and inner.calls == 2
+        g = grade(p, res=results(1), config=RunConfig(retries=1), suite=make_suite(tmp_path))
+        assert g[0].passed and inner.calls == 2  # both replies now cached
