@@ -97,3 +97,19 @@ def test_bad_repeat(repeat):
 
 def test_bad_id():
     assert problems(GOOD.replace("id: a", "id: 'a b'"))[0].path == "cases[0].id"
+
+
+def test_unhashable_or_odd_grader_does_not_crash():
+    for g in ["{type: [a]}", "{type: {a: b}}", "{type: exact, value: v, 1: a, b: c}"]:
+        assert problems(GOOD.replace('{type: exact, value: "hi bob"}', g))
+
+
+def test_id_with_trailing_newline_rejected():
+    assert problems(GOOD.replace("id: a", 'id: "a\\n"'))[0].path == "cases[0].id"
+
+
+def test_duplicate_yaml_keys_rejected_with_line():
+    ps = problems("name: a\nname: b\n" + GOOD.strip().split("\n", 1)[1])
+    assert any("duplicate key 'name'" in p.message and p.line == 2 for p in ps)
+    ps = problems(GOOD.replace("{word: hi, who: bob}", "{word: hi, word: x, who: bob}"))
+    assert any(p.path == "cases[0].vars.word" for p in ps)

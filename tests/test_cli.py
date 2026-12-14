@@ -28,3 +28,28 @@ def test_missing_file(tmp_path, capsys):
 def test_module_entry_point():
     r = subprocess.run([sys.executable, "-m", "promptcheck", "--version"], capture_output=True, text=True)
     assert r.returncode == 0 and "promptcheck 0.1.0" in r.stdout
+
+
+def test_run_prints_one_line_per_attempt_group(capsys):
+    assert main(["run", str(EX)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 4 and lines[0].startswith('cat#0\tok\t1 attempt(s)\t"echo: Summarize')
+
+
+def test_run_rejects_unknown_model_and_bad_config(tmp_path, capsys):
+    f = tmp_path / "s.yaml"
+    f.write_text(EX.read_text().replace("model: fake", "model: gpt-x"))
+    assert main(["run", str(f)]) == 2 and "no provider yet" in capsys.readouterr().err
+    assert main(["run", str(EX), "--concurrency", "0"]) == 2
+
+
+def test_run_exit_codes_and_escaped_output(tmp_path, capsys):
+    f = tmp_path / "s.yaml"
+    f.write_text(EX.read_text().replace("model: fake", 'model: fake\nparams: {fake_response: "a\\nb"}'))
+    assert main(["run", str(f)]) == 0
+    out = capsys.readouterr().out
+    assert '"a\\nb"' in out and len(out.splitlines()) == 4
+    f.write_text("name: x\n")
+    assert main(["run", str(f)]) == 2  # broken setup is not a prompt failure
+    f.write_text(EX.read_text().replace("model: fake", "model: fake\nparams: {fake_latency: 1}"))
+    assert main(["run", str(f), "--timeout", "0.01", "--retries", "0"]) == 1  # a job failed
