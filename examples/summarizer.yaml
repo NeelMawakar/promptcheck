@@ -1,0 +1,13 @@
+name: summarizer
+model: fake
+prompt: "Summarize in one sentence: {{text}}"
+cases:
+  - id: cat
+    vars: {text: "The cat sat on the mat all afternoon."}
+    expect:
+      - {type: regex, pattern: "cat", flags: i}
+  - id: empty
+    vars: {text: ""}
+    repeat: 3
+    expect:
+      - {type: exact, value: "Nothing to summarize."}
