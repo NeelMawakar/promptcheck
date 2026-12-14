@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .graders import GraderSetupError, grade_results, job_passed, load_functions
 from .cases import CaseFileError, load
+from .compare import case_scores, compare
 from .providers import FakeProvider
 from .runner import RunConfig, run_suite
 from .store import CachedProvider, Pricing, Store, StoreError
@@ -104,6 +105,39 @@ def _runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _compare(args: argparse.Namespace) -> int:
+    try:
+        store = Store(args.db)
+    except StoreError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    with store:
+        try:
+            scores = []
+            for rid in (args.run_a, args.run_b):
+                results = store.results(rid)
+                scores.append(case_scores(results, store.grades(rid)))
+            cmp = compare(scores[0], scores[1], args.confidence, args.resamples, args.seed)
+        except (StoreError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    for c in cmp.cases:
+        if c.status != "unchanged" or args.all:
+            print(f"{c.case_id}\t{c.status}\t{c.before:.2f} -> {c.after:.2f}")
+    for name, ids in (("only in run A", cmp.only_in_a), ("only in run B", cmp.only_in_b)):
+        if ids:
+            print(f"{name} (not compared): {', '.join(ids)}")
+    print(f"{len(cmp.cases)} paired cases: {cmp.count('improved')} improved, "
+          f"{cmp.count('regressed')} regressed, {cmp.count('unchanged')} unchanged")
+    verdict = "excludes" if cmp.significant else "includes"
+    print(f"mean change in pass rate: {cmp.mean_delta:+.3f}, {cmp.confidence:.0%} bootstrap CI "
+          f"[{cmp.ci_low:+.3f}, {cmp.ci_high:+.3f}] (interval {verdict} zero)")
+    if args.fail_below is not None and cmp.ci_high < -args.fail_below:
+        print(f"regression: the whole interval is below -{args.fail_below}")
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="promptcheck", description="Regression tests for LLM prompts.")
     parser.add_argument("--version", action="version", version=f"promptcheck {__version__}")
@@ -124,11 +158,23 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--db", default=DEFAULT_DB)
     h.add_argument("--limit", type=int, default=20)
     h.add_argument("--clear-cache", action="store_true")
+    c = sub.add_parser("compare", help="compare two stored runs case by case, with a bootstrap interval")
+    c.add_argument("run_a", type=int, help="baseline run id")
+    c.add_argument("run_b", type=int, help="new run id")
+    c.add_argument("--db", default=DEFAULT_DB)
+    c.add_argument("--confidence", type=float, default=0.95)
+    c.add_argument("--resamples", type=int, default=10_000)
+    c.add_argument("--seed", type=int, default=0)
+    c.add_argument("--all", action="store_true", help="also list unchanged cases")
+    c.add_argument("--fail-below", type=float, metavar="X",
+                   help="exit 1 when the whole interval lies below -X (a regression larger than X)")
     args = parser.parse_args(argv)
     if args.command == "validate":
         return _validate(args.files)
     if args.command == "run":
         return _run(args)
+    if args.command == "compare":
+        return _compare(args)
     if args.command == "runs":
         return _runs(args)
     return 2  # unreachable: argparse requires a command
