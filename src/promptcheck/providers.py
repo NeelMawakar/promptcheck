@@ -18,6 +18,9 @@ class Request:
     prompt: str
     system: str | None = None
     params: dict[str, Any] = field(default_factory=dict)
+    # Which repeat of a case this is. Part of the cache key so that repeats of
+    # one case are separate samples instead of one cached answer served N times.
+    sample: int = 0
 
 
 @dataclass(frozen=True)
@@ -25,6 +28,7 @@ class Response:
     text: str
     input_tokens: int = 0
     output_tokens: int = 0
+    cached: bool = False  # served from the cache, so it cost nothing this run
 
 
 class ProviderError(Exception):
@@ -89,9 +93,9 @@ class FakeProvider:
 
 
 def request_fingerprint(request: Request) -> str:
-    """Stable hash of everything that affects a response (used by the cache later)."""
+    """Stable hash of everything that affects a response (the cache key)."""
     blob = json.dumps(
-        [request.model, request.system, request.prompt, request.params], sort_keys=True, default=str
+        [request.model, request.system, request.prompt, request.params, request.sample], sort_keys=True, default=str
     )
     return hashlib.sha256(blob.encode()).hexdigest()
 
