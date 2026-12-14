@@ -20,3 +20,12 @@ Deterministic, with token counts estimated by word count. These counts are for t
 
 ## Review fixes
 Duplicate YAML keys are rejected (PyYAML would silently keep the last, dropping checks). The attempt deadline uses `asyncio.wait`, not `wait_for`, so a `TimeoutError` raised by a provider is a normal, non-retried error rather than being mistaken for our deadline. Backoff is capped at 300 s and timeouts/backoff must be finite. Known gaps: grader option values (e.g. `ignore_case`) and `params` values are not type-checked, and `{{a-b}}` is not recognised as a placeholder.
+
+## Cache key includes the repeat number
+Repeats exist to measure run-to-run variance. If the key were only the request, repeat 2 and 3 would hit repeat 1's cached answer and every case would look perfectly stable. So `Request.sample` (the repeat index) is part of the fingerprint. Trade-off: a case with `repeat: 5` makes five calls on the first run, as intended, and none afterwards.
+
+## SQLite, synchronous, one table per concern
+Runs, results and cache are plain tables; stored results are written in one transaction when a run finishes. SQLite calls run on the event loop thread because they take microseconds next to a model call, which avoids thread and connection-sharing issues. Trade-off: a crash mid-run loses that run's results (the cache entries already written survive, so rerunning is cheap). Concurrent identical requests can both miss and both call the provider; with samples in the key this only happens for genuinely duplicate cases.
+
+## No built-in price table
+Prices change and a stale table would silently produce wrong cost figures, so cost comes from user-supplied `--price-in/--price-out`. Cache hits are recorded as cost 0 with their original tokens.

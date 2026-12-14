@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, and an async runner with the offline fake provider work; grading, storage and comparison are next. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, and SQLite storage with a response cache work; grading and comparison are next. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -30,7 +30,18 @@ pip install -e '.[dev]'
 pytest -q
 promptcheck validate examples/summarizer.yaml
 promptcheck run examples/summarizer.yaml --concurrency 2
+promptcheck run examples/summarizer.yaml   # second time: every job is a cache hit
+promptcheck runs                           # list stored runs
 ```
+
+## Storage and cache
+
+`run` records every run and job result in a SQLite file (`.promptcheck/promptcheck.db`, override with `--db`; the folder is git-ignored). Each result keeps output, error, attempts, seconds, tokens, cost and whether it came from the cache.
+
+- **Cache key:** a hash of model, system prompt, rendered prompt, params and the repeat number. Change any of them and it misses. The key does not include the provider implementation, so after upgrading promptcheck or switching a date-pinned model alias, run `promptcheck runs --clear-cache`. The repeat number is in the key so `repeat: 3` gives three samples, not one answer three times.
+- Only successful responses are cached. `--no-cache` always calls the provider (the run is still recorded); `promptcheck runs --clear-cache` empties the cache.
+- **Cost:** promptcheck ships no price table. Pass `--price-in` and `--price-out` (dollars per million tokens) and it multiplies. Cache hits cost $0 but keep their token counts. The fake provider's tokens are word counts, not real tokens.
+- An unreadable file or a database from a newer schema version , or a SQLite file that holds other tables, is refused with an error rather than modified. A run interrupted with Ctrl-C is removed from the store.
 
 ## Case files
 

@@ -44,6 +44,7 @@ class RunResult:
     seconds: float  # wall time from first attempt starting to finish; includes waiting for a slot and backoff
     input_tokens: int = 0
     output_tokens: int = 0
+    cached: bool = False
 
     @property
     def ok(self) -> bool:
@@ -85,6 +86,7 @@ async def run_suite(
             prompt=case.render(suite.prompt),
             system=case.render(suite.system) if suite.system else None,
             params=dict(suite.params),
+            sample=repeat,
         )
         start = time.monotonic()
         last_error = "unknown error"
@@ -95,7 +97,7 @@ async def run_suite(
                 async with gate:
                     resp = await _call(provider, request, config.timeout)
                 return RunResult(case.id, repeat, resp.text, None, attempt,
-                                 time.monotonic() - start, resp.input_tokens, resp.output_tokens)
+                                 time.monotonic() - start, resp.input_tokens, resp.output_tokens, resp.cached)
             except _AttemptTimeout:
                 last_error, retryable = f"timed out after {config.timeout}s", True
             except ProviderError as e:
