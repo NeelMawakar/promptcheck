@@ -153,3 +153,73 @@ def test_cli_bad_db(tmp_path, capsys):
     f.write_text('name: t\nmodel: fake\nprompt: "p"\ncases:\n  - {id: a, vars: {}, expect: [{type: exact, value: y}]}\n')
     assert main(["run", str(f), "--db", str(junk)]) == 2
     assert "not a usable" in capsys.readouterr().err
+
+
+def _ok_file(tmp_path):
+    f = tmp_path / "c.yaml"
+    f.write_text('name: t\nmodel: fake\nprompt: "p"\ncases:\n  - {id: a, vars: {}, expect: [{type: exact, value: y}]}\n')
+    return str(f)
+
+
+def test_foreign_sqlite_file_is_refused_untouched(tmp_path, capsys):
+    db = tmp_path / "foreign.db"
+    c = sqlite3.connect(db)
+    c.execute("create table users(y)")
+    c.commit()
+    c.close()
+    assert main(["run", _ok_file(tmp_path), "--db", str(db)]) == 2
+    assert "refusing to modify" in capsys.readouterr().err
+    c = sqlite3.connect(db)
+    assert [r[0] for r in c.execute("select name from sqlite_master")] == ["users"]
+
+
+def test_db_path_under_a_file_is_a_clean_error(tmp_path, capsys):
+    (tmp_path / "f").write_text("x")
+    assert main(["run", _ok_file(tmp_path), "--db", str(tmp_path / "f" / "x.db")]) == 2
+    assert capsys.readouterr().err.startswith("error:")
+
+
+def test_interrupted_run_leaves_no_empty_run(tmp_path, monkeypatch):
+    import promptcheck.cli as cli
+
+    async def boom(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "run_suite", boom)
+    db = str(tmp_path / "d.db")
+    with pytest.raises(KeyboardInterrupt):
+        main(["run", _ok_file(tmp_path), "--db", db])
+    with Store(db) as s:
+        assert s.list_runs() == []
+
+
+@pytest.mark.parametrize("flag", ["nan", "-1", "inf"])
+def test_bad_prices_rejected(tmp_path, capsys, flag):
+    assert main(["run", _ok_file(tmp_path), "--db", str(tmp_path / "d.db"), "--price-in", flag]) == 2
+    assert "prices" in capsys.readouterr().err
+
+
+def test_cli_prints_cost_and_cache_hit_is_free(tmp_path, capsys):
+    args = ["run", _ok_file(tmp_path), "--db", str(tmp_path / "d.db"), "--price-in", "1000000", "--price-out", "0"]
+    main(args)
+    first = capsys.readouterr().out
+    assert "$0.0000" not in first
+    main(args)
+    assert "$0.0000" in capsys.readouterr().out
+
+
+def test_no_cache_does_not_write_cache(tmp_path):
+    db = str(tmp_path / "d.db")
+    main(["run", _ok_file(tmp_path), "--db", db, "--no-cache"])
+    with Store(db) as s:
+        assert s.cache_size() == 0
+
+
+def test_locked_cache_write_does_not_fail_the_job():
+    class Locked(Store):
+        def cache_put(self, *a):
+            raise sqlite3.OperationalError("database is locked")
+
+    with Locked(":memory:") as s:
+        out = run(CachedProvider(FakeProvider(), s))
+        assert all(r.ok for r in out)

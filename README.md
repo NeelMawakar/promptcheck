@@ -38,10 +38,10 @@ promptcheck runs                           # list stored runs
 
 `run` records every run and job result in a SQLite file (`.promptcheck/promptcheck.db`, override with `--db`; the folder is git-ignored). Each result keeps output, error, attempts, seconds, tokens, cost and whether it came from the cache.
 
-- **Cache key:** a hash of model, system prompt, rendered prompt, params and the repeat number. Change any of them and it misses. The repeat number is in the key so `repeat: 3` gives three samples, not one answer three times.
+- **Cache key:** a hash of model, system prompt, rendered prompt, params and the repeat number. Change any of them and it misses. The key does not include the provider implementation, so after upgrading promptcheck or switching a date-pinned model alias, run `promptcheck runs --clear-cache`. The repeat number is in the key so `repeat: 3` gives three samples, not one answer three times.
 - Only successful responses are cached. `--no-cache` always calls the provider (the run is still recorded); `promptcheck runs --clear-cache` empties the cache.
 - **Cost:** promptcheck ships no price table. Pass `--price-in` and `--price-out` (dollars per million tokens) and it multiplies. Cache hits cost $0 but keep their token counts. The fake provider's tokens are word counts, not real tokens.
-- An unreadable file or a database from a newer schema version is refused with an error rather than modified.
+- An unreadable file or a database from a newer schema version , or a SQLite file that holds other tables, is refused with an error rather than modified. A run interrupted with Ctrl-C is removed from the store.
 
 ## Case files
 

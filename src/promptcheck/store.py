@@ -9,6 +9,7 @@ avoids cross-thread connection rules.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 from dataclasses import asdict, dataclass
@@ -61,6 +62,11 @@ class Pricing:
     input_per_m: float = 0.0
     output_per_m: float = 0.0
 
+    def __post_init__(self) -> None:
+        for v in (self.input_per_m, self.output_per_m):
+            if not (math.isfinite(v) and v >= 0):
+                raise ValueError("prices must be finite and not negative")
+
     def cost(self, input_tokens: int, output_tokens: int) -> float:
         return (input_tokens * self.input_per_m + output_tokens * self.output_per_m) / 1_000_000
 
@@ -86,22 +92,30 @@ class StoreError(Exception):
 
 class Store:
     def __init__(self, path: str | Path):
-        if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = None
         try:
+            if str(path) != ":memory:":
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(str(path))
             self.db.execute("PRAGMA foreign_keys = ON")
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, SCHEMA_VERSION):
                 raise StoreError(f"{path}: database schema version {version} is not supported (expected {SCHEMA_VERSION})")
+            if version == 0 and self.db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] > 0:
+                raise StoreError(f"{path}: not a promptcheck database (it has other tables); refusing to modify it")
             self.db.executescript(_SCHEMA)
             self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self.db.commit()
-        except sqlite3.DatabaseError as e:
+        except StoreError:
+            self.close()
+            raise
+        except (sqlite3.DatabaseError, OSError) as e:
+            self.close()
             raise StoreError(f"{path}: not a usable promptcheck database ({e})") from e
 
     def close(self) -> None:
-        self.db.close()
+        if self.db is not None:
+            self.db.close()
 
     def __enter__(self) -> "Store":
         return self
@@ -164,14 +178,23 @@ class Store:
         ).fetchall()
         return [RunResult(c, rp, o, e, a, s, i, ot, bool(ch)) for c, rp, o, e, a, s, i, ot, ch in rows]
 
-    def list_runs(self, limit: int = 20) -> list[RunSummary]:
+    def discard_run(self, run_id: int) -> None:
+        """Remove a run that never finished, so it cannot be mistaken for a baseline."""
+        with self.db:
+            self.db.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+
+    def summary(self, run_id: int) -> RunSummary:
+        return self.list_runs(1, run_id)[0]
+
+    def list_runs(self, limit: int = 20, run_id: int | None = None) -> list[RunSummary]:
         rows = self.db.execute(
             """SELECT r.id, r.suite, r.model, r.started_at, r.finished_at,
                       COUNT(x.run_id), COALESCE(SUM(x.error IS NOT NULL), 0), COALESCE(SUM(x.cached), 0),
                       COALESCE(SUM(x.input_tokens), 0), COALESCE(SUM(x.output_tokens), 0),
                       COALESCE(SUM(x.cost_usd), 0)
                FROM runs r LEFT JOIN results x ON x.run_id = r.id
-               GROUP BY r.id ORDER BY r.id DESC LIMIT ?""", (limit,)
+               WHERE (? IS NULL OR r.id = ?)
+               GROUP BY r.id ORDER BY r.id DESC LIMIT ?""", (run_id, run_id, limit)
         ).fetchall()
         return [RunSummary(*row) for row in rows]
 
@@ -195,5 +218,8 @@ class CachedProvider:
         if hit is not None:
             return hit
         resp = await self.inner.complete(request)
-        self.store.cache_put(request, resp)
+        try:
+            self.store.cache_put(request, resp)
+        except sqlite3.Error:
+            pass  # best effort: a paid-for answer must not become a failure because the cache is locked
         return resp

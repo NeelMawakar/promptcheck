@@ -52,11 +52,19 @@ def _run(args: argparse.Namespace) -> int:
         return 2
     with store:
         provider = FakeProvider() if args.no_cache else CachedProvider(FakeProvider(), store)
-        pricing = Pricing(args.price_in, args.price_out)
+        try:
+            pricing = Pricing(args.price_in, args.price_out)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
         run_id = store.start_run(suite.name, suite.model, suite.prompt, config)
-        results = asyncio.run(run_suite(suite, provider, config))
-        store.finish_run(run_id, results, pricing)
-        summary = store.list_runs(1)[0]
+        try:
+            results = asyncio.run(run_suite(suite, provider, config))
+            store.finish_run(run_id, results, pricing)
+        except BaseException:
+            store.discard_run(run_id)  # interrupted or failed: leave no empty run behind
+            raise
+        summary = store.summary(run_id)
     for r in results:
         status = "ok" if r.ok else f"ERROR {r.error}"
         print(f"{r.case_id}#{r.repeat}\t{status}\t{r.attempts} attempt(s)\t{json.dumps(r.output) if r.output is not None else ''}")
