@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, and a self-contained HTML report work; the GitHub Action is next. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, and a pull-request check (command and GitHub Action) work; the worked example is next. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -103,3 +103,33 @@ promptcheck compare 1 2 --html report.html
 ```
 
 Writes one file with the same numbers as the terminal output plus, for every paired case, each repeat's output as a word-level diff from run A to run B and the result of every check in both runs. Regressed cases come first, then improved (both open), then unchanged (collapsed). The file has inline CSS, no JavaScript and no external requests (a Content-Security-Policy tag forbids them), and every model output, case value and grader message is HTML-escaped, so it is safe to open or attach to a CI run. The diff compares at most 1500 words of the changed region per side and says so when it cuts.
+
+## Checking pull requests
+
+```
+promptcheck pr-check examples/summarizer.yaml --base origin/main --fail-below 0.05 --html report.html
+```
+
+Runs the case file as it was at the merge base with `--base` (extracted from git, so the base's own prompts and grader modules are used) and as it is now, into one database, then compares the two runs exactly like `compare`. Exit 1 when the whole 95% interval of the change in pass rate is below `-fail-below`, so one flaky case among many does not fail a pull request but a broad drop does. Exit 2 (also a failure) when a run cannot complete, for example a case file that no longer validates. A case file that does not exist at the merge base passes with a note. Only the offline `fake` provider exists, so today this checks prompt and grader changes against the fake model; it is the plumbing a real provider will use.
+
+The same thing as a GitHub Action (`action.yml` in this repository):
+
+```yaml
+# .github/workflows/promptcheck.yml in your repository
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  promptcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the merge base must be available
+      - uses: NeelMawakar/promptcheck@main
+        with:
+          cases: prompts/cases.yaml
+          fail-below: "0.05"
+```
+
+It writes a summary to the job summary and uploads the HTML report as an artifact. Case files can run Python graders, so use `pull_request` (no secrets, read-only token on forks), not `pull_request_target`. The Action's YAML is checked by tests, and `pr-check` is tested against real temporary git repositories, but the Action itself has not been run on a GitHub runner yet.

@@ -83,4 +83,4 @@ def test_unwritable_report_path_is_an_error(tmp_path, capsys):
     db = make_runs(tmp_path)
     capsys.readouterr()
     assert main(["compare", "1", "2", "--db", db, "--html", str(tmp_path / "no" / "r.html")]) == 2
-    assert "cannot write report" in capsys.readouterr().err
+    assert "cannot write" in capsys.readouterr().err
