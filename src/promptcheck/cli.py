@@ -14,7 +14,8 @@ from .graders import GraderSetupError, grade_results, job_passed, load_functions
 from .cases import CaseFileError, load
 from .compare import case_scores, compare
 from .judge import DEFAULT_JUDGE_MODEL, LabelFileError, evaluate_judge, grade_judges, load_labels
-from .report import render_report
+from . import prcheck
+from .report import render_markdown, render_report
 from .providers import FakeJudge, FakeProvider, RoutingProvider
 from .runner import RunConfig, run_suite
 from .store import CachedProvider, Pricing, Store, StoreError
@@ -39,30 +40,35 @@ def _validate(paths: list[str]) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
+    return _execute(args)[0]
+
+
+def _execute(args: argparse.Namespace) -> tuple[int, int | None]:
+    """Run one case file. Returns (exit code, run id); the id is None when nothing was recorded."""
     try:
         suite = load(args.file)
         config = RunConfig(args.concurrency, args.retries, args.timeout, args.backoff)
     except CaseFileError as e:
         for p in e.problems:
             print(p.format(e.filename), file=sys.stderr)
-        return 2
+        return 2, None
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
-        return 2
+        return 2, None
     if suite.model != "fake":
         print(f"error: model {suite.model!r} has no provider yet; only 'fake' is available", file=sys.stderr)
-        return 2
+        return 2, None
     judge_models = {g.get("model", DEFAULT_JUDGE_MODEL) for c in suite.cases for g in c.expect if g["type"] == "llm_judge"}
     unknown = sorted(judge_models - set(PROVIDERS))
     if unknown:
         print(f"error: judge model {unknown[0]!r} has no provider yet; available: {', '.join(sorted(PROVIDERS))}", file=sys.stderr)
-        return 2
+        return 2, None
     try:
         fns = load_functions(suite, Path(args.file).resolve().parent)
         store = Store(args.db)
     except (GraderSetupError, StoreError) as e:
         print(f"error: {e}", file=sys.stderr)
-        return 2
+        return 2, None
     with store:
         provider = RoutingProvider(PROVIDERS)
         if not args.no_cache:
@@ -71,7 +77,7 @@ def _run(args: argparse.Namespace) -> int:
             pricing = Pricing(args.price_in, args.price_out)
         except ValueError as e:
             print(f"error: {e}", file=sys.stderr)
-            return 2
+            return 2, None
         run_id = store.start_run(suite.name, suite.model, suite.prompt, config)
         try:
             results = asyncio.run(run_suite(suite, provider, config))
@@ -97,7 +103,7 @@ def _run(args: argparse.Namespace) -> int:
     print(f"graded: {len(results) - failed}/{len(results)} jobs passed")
     print(f"run {run_id}: {summary.jobs} jobs, {summary.errors} errors, {summary.cache_hits} cache hits, "
           f"{summary.input_tokens}+{summary.output_tokens} tokens, ${summary.cost_usd:.4f}")
-    return 0 if failed == 0 else 1
+    return (0 if failed == 0 else 1), run_id
 
 
 def _runs(args: argparse.Namespace) -> int:
@@ -147,6 +153,36 @@ def _judge_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _pr_check(args: argparse.Namespace) -> int:
+    cases = Path(args.file).resolve()
+    try:
+        root = prcheck.repo_root(cases.parent)
+        rel = cases.relative_to(root).as_posix()
+        base = prcheck.merge_base(root, args.base)
+        if not prcheck.exists_at(root, base, rel):
+            print(f"{rel} does not exist at {base[:10]}: nothing to compare against, passing")
+            return 0
+        db = args.db
+        run_args = dict(concurrency=args.concurrency, retries=args.retries, timeout=args.timeout,
+                        backoff=args.backoff, db=db, no_cache=args.no_cache, price_in=0.0, price_out=0.0)
+        ids = []
+        with prcheck.temp_dir() as tmp:
+            prcheck.extract(root, base, Path(tmp))
+            print(f"baseline: {rel} at {base[:10]}")
+            ids.append(_execute(argparse.Namespace(file=str(Path(tmp) / rel), **run_args))[1])
+            print("this change:")
+            ids.append(_execute(argparse.Namespace(file=str(cases), **run_args))[1])
+    except (prcheck.GitError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if None in ids:
+        print("error: a run could not be completed, so there is nothing to compare", file=sys.stderr)
+        return 2
+    return _compare(argparse.Namespace(run_a=ids[0], run_b=ids[1], db=db, confidence=0.95, resamples=10_000,
+                                       seed=0, all=False, html=args.html, markdown=args.markdown,
+                                       fail_below=args.fail_below))
+
+
 def _compare(args: argparse.Namespace) -> int:
     try:
         store = Store(args.db)
@@ -162,19 +198,23 @@ def _compare(args: argparse.Namespace) -> int:
                 data.append((results, grades))
                 scores.append(case_scores(results, grades))
             cmp = compare(scores[0], scores[1], args.confidence, args.resamples, args.seed)
+            page = md = ""
+            if args.markdown:
+                md = render_markdown(store.summary(args.run_a), store.summary(args.run_b), cmp, args.fail_below)
             if args.html:
                 page = render_report(store.summary(args.run_a), store.summary(args.run_b), cmp,
                                      data[0][0], data[1][0], data[0][1], data[1][1])
         except (StoreError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    if args.html:
-        try:
-            Path(args.html).write_text(page, encoding="utf-8")
-        except OSError as e:
-            print(f"error: cannot write report: {e}", file=sys.stderr)
-            return 2
-        print(f"wrote {args.html}")
+    for path, text in ((args.html, page), (args.markdown, md)):
+        if path:
+            try:
+                Path(path).write_text(text, encoding="utf-8")
+            except OSError as e:
+                print(f"error: cannot write {path}: {e}", file=sys.stderr)
+                return 2
+            print(f"wrote {path}")
     for c in cmp.cases:
         if c.status != "unchanged" or args.all:
             print(f"{c.case_id}\t{c.status}\t{c.before:.2f} -> {c.after:.2f}")
@@ -227,9 +267,23 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--resamples", type=int, default=10_000)
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("--html", metavar="FILE", help="also write a self-contained HTML report")
+    c.add_argument("--markdown", metavar="FILE", help="also write a short Markdown summary")
     c.add_argument("--all", action="store_true", help="also list unchanged cases")
     c.add_argument("--fail-below", type=float, metavar="X",
                    help="exit 1 when the whole interval lies below -X (a regression larger than X)")
+    p = sub.add_parser("pr-check", help="run a case file at the merge base and now, and fail on a regression")
+    p.add_argument("file", help="case file inside a git repository")
+    p.add_argument("--base", required=True, help="git ref of the target branch, e.g. origin/main")
+    p.add_argument("--fail-below", type=float, default=0.05, metavar="X",
+                   help="fail when the whole interval lies below -X (default %(default)s)")
+    p.add_argument("--db", default=DEFAULT_DB)
+    p.add_argument("--html", metavar="FILE")
+    p.add_argument("--markdown", metavar="FILE")
+    p.add_argument("--concurrency", type=int, default=4)
+    p.add_argument("--retries", type=int, default=2)
+    p.add_argument("--timeout", type=float, default=30.0)
+    p.add_argument("--backoff", type=float, default=0.5)
+    p.add_argument("--no-cache", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "validate":
         return _validate(args.files)
@@ -237,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     if args.command == "judge-eval":
         return _judge_eval(args)
+    if args.command == "pr-check":
+        return _pr_check(args)
     if args.command == "compare":
         return _compare(args)
     if args.command == "runs":

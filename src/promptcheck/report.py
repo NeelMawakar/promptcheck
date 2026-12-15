@@ -177,3 +177,27 @@ def render_report(a: RunSummary, b: RunSummary, cmp: Comparison,
             parts.append(f"<h2>{name} (not compared)</h2><p>{', '.join(escape(i) for i in ids)}</p>")
     parts.append("</body></html>")
     return "".join(parts)
+
+
+def render_markdown(a: RunSummary, b: RunSummary, cmp: Comparison, fail_below: float | None = None,
+                    limit: int = 20) -> str:
+    """Short GitHub-flavoured summary for a job summary or PR comment. Case ids are
+    restricted to a safe alphabet by the case-file validator, so they need no escaping."""
+    lines = [f"### promptcheck: {a.suite}", "",
+             f"Baseline run {a.id} vs this change, run {b.id} ({len(cmp.cases)} paired cases).", "",
+             "| improved | regressed | unchanged | mean change in pass rate | "
+             f"{cmp.confidence:.0%} interval |", "|---|---|---|---|---|",
+             f"| {cmp.count('improved')} | {cmp.count('regressed')} | {cmp.count('unchanged')} | "
+             f"{cmp.mean_delta:+.3f} | [{cmp.ci_low:+.3f}, {cmp.ci_high:+.3f}] |", ""]
+    if fail_below is not None:
+        bad = cmp.ci_high < -fail_below
+        lines += [f"**{'Regression' if bad else 'No regression'}**: "
+                  f"the check fails when the whole interval is below -{fail_below}.", ""]
+    for status in ("regressed", "improved"):
+        rows = [c for c in cmp.cases if c.status == status]
+        if rows:
+            lines.append(f"{status.capitalize()}: " + ", ".join(
+                f"`{c.case_id}` ({c.before:.2f} -> {c.after:.2f})" for c in rows[:limit])
+                + (f" and {len(rows) - limit} more" if len(rows) > limit else ""))
+            lines.append("")
+    return "\n".join(lines)

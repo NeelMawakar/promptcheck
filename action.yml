@@ -1,0 +1,48 @@
+name: promptcheck regression check
+description: Run a promptcheck case file at the pull request's merge base and at its head, and fail when pass rate drops beyond a threshold.
+inputs:
+  cases:
+    description: Case file, relative to the repository root.
+    required: true
+  base-ref:
+    description: Ref of the target branch. Defaults to origin/<the pull request's base branch>.
+    default: ""
+  fail-below:
+    description: Fail when the whole 95% interval of the change in pass rate lies below minus this value.
+    default: "0.05"
+  python-version:
+    description: Python version to run promptcheck with.
+    default: "3.12"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install promptcheck
+      shell: bash
+      run: pip install "$ACTION_PATH"
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+    - name: Compare with the merge base
+      shell: bash
+      env:
+        CASES: ${{ inputs.cases }}
+        BASE_REF: ${{ inputs.base-ref }}
+        FAIL_BELOW: ${{ inputs.fail-below }}
+        PR_BASE: ${{ github.base_ref }}
+        OUT: ${{ runner.temp }}
+      run: |
+        base="${BASE_REF:-origin/$PR_BASE}"
+        status=0
+        promptcheck pr-check "$CASES" --base "$base" --fail-below "$FAIL_BELOW" \
+          --db "$OUT/promptcheck.db" --html "$OUT/promptcheck-report.html" \
+          --markdown "$OUT/promptcheck-summary.md" || status=$?
+        [ -f "$OUT/promptcheck-summary.md" ] && cat "$OUT/promptcheck-summary.md" >> "$GITHUB_STEP_SUMMARY"
+        exit $status
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: promptcheck-report
+        path: ${{ runner.temp }}/promptcheck-report.html
+        if-no-files-found: ignore
