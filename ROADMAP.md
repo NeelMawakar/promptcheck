@@ -12,7 +12,7 @@ Work goes in order. Each item ships with tests and documentation. The project is
 - [x] **LLM judge.** A rubric grader, plus a command that measures its agreement with human labels.
 - [x] **HTML report.** One self-contained file showing improved, regressed and unchanged cases with output diffs.
 - [x] **GitHub Action.** Compare a pull request with main and fail on a regression beyond the threshold.
-- [ ] **Worked example.** A small original dataset that runs offline from a fresh clone in under five minutes.
+- [x] **Worked example.** A small original dataset that runs offline from a fresh clone in under five minutes.
 
 ## Later
 

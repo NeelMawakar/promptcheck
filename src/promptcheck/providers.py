@@ -56,6 +56,10 @@ class FakeProvider:
     By default it replies "echo: <prompt>". Request params can steer it:
       fake_response: text to return instead
       fake_latency:  seconds to wait before answering
+      fake_rules:    list of {when: regex, reply: text}; the first rule whose regex
+                     is found in the prompt (via re.search) answers, otherwise the
+                     default echo. This is a scripted stand-in for a model, used by
+                     the worked example; it does not read or understand anything.
     `responder` replaces the default behaviour entirely. `failures` is a list of
     exceptions raised, one per call, before the provider starts succeeding;
     tests use it to exercise retries.
@@ -84,6 +88,10 @@ class FakeProvider:
                 text = self.responder(request)
             else:
                 text = request.params.get("fake_response", f"echo: {request.prompt}")
+                for rule in request.params.get("fake_rules", ()):
+                    if re.search(rule["when"], request.prompt):
+                        text = rule["reply"]
+                        break
             return Response(
                 text=text,
                 input_tokens=count_tokens((request.system or "") + " " + request.prompt),

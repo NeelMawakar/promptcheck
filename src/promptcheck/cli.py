@@ -169,9 +169,11 @@ def _pr_check(args: argparse.Namespace) -> int:
         with prcheck.temp_dir() as tmp:
             prcheck.extract(root, base, Path(tmp))
             print(f"baseline: {rel} at {base[:10]}")
-            ids.append(_execute(argparse.Namespace(file=str(Path(tmp) / rel), **run_args))[1])
+            with prcheck.isolated_imports():
+                ids.append(_execute(argparse.Namespace(file=str(Path(tmp) / rel), **run_args))[1])
             print("this change:")
-            ids.append(_execute(argparse.Namespace(file=str(cases), **run_args))[1])
+            with prcheck.isolated_imports():
+                ids.append(_execute(argparse.Namespace(file=str(cases), **run_args))[1])
     except (prcheck.GitError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
