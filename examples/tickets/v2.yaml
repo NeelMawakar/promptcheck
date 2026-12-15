@@ -1,0 +1,127 @@
+# Original data written for this repository (CC0): twenty invented support tickets.
+# Each case is graded on a well-formed reply (JSON schema) and the labelled answer (exact).
+# Version 2 of the prompt, answered by a scripted stand-in model (see README, 'Worked example').
+name: tickets
+model: fake
+prompt: "You triage support tickets. Categories: billing, login, bug, feature, other. A ticket that asks for immediate action is urgent. Answer with JSON only.\nTicket: {{ticket}}"
+params:
+  fake_rules:
+    - when: "(?is)Ticket:.*(urgent|immediately|outage).*(wish|would be great|please add|support for|would you add)|Ticket:.*(wish|would be great|please add|support for|would you add).*(urgent|immediately|outage)"
+      reply: "{\"category\": \"feature\", \"urgent\": true}"
+    - when: "(?is)Ticket:.*(urgent|immediately|outage).*(crash|error|broken|freezes)|Ticket:.*(crash|error|broken|freezes).*(urgent|immediately|outage)"
+      reply: "{\"category\": \"bug\", \"urgent\": true}"
+    - when: "(?is)Ticket:.*(urgent|immediately|outage).*(password|log in|login|sign in)|Ticket:.*(password|log in|login|sign in).*(urgent|immediately|outage)"
+      reply: "{\"category\": \"login\", \"urgent\": true}"
+    - when: "(?is)Ticket:.*(urgent|immediately|outage).*(charged|refund|invoice|payment)|Ticket:.*(charged|refund|invoice|payment).*(urgent|immediately|outage)"
+      reply: "{\"category\": \"billing\", \"urgent\": true}"
+    - when: "(?is)Ticket:.*(wish|would be great|please add|support for|would you add)"
+      reply: "{\"category\": \"feature\", \"urgent\": false}"
+    - when: "(?is)Ticket:.*(crash|error|broken|freezes)"
+      reply: "{\"category\": \"bug\", \"urgent\": false}"
+    - when: "(?is)Ticket:.*(password|log in|login|sign in)"
+      reply: "{\"category\": \"login\", \"urgent\": false}"
+    - when: "(?is)Ticket:.*(charged|refund|invoice|payment)"
+      reply: "{\"category\": \"billing\", \"urgent\": false}"
+    - when: "(?s)Ticket:"
+      reply: "{\"category\": \"other\", \"urgent\": false}"
+cases:
+  - id: t01
+    vars: {ticket: "I was charged twice for my March invoice."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"billing\", \"urgent\": false}", strip: true}
+  - id: t02
+    vars: {ticket: "Refund me now, my card was charged after I cancelled. This is urgent."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"billing\", \"urgent\": true}", strip: true}
+  - id: t03
+    vars: {ticket: "I forgot my password and the reset email never arrives."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"login\", \"urgent\": false}", strip: true}
+  - id: t04
+    vars: {ticket: "The app crashes every time I open the settings page."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"bug\", \"urgent\": false}", strip: true}
+  - id: t05
+    vars: {ticket: "Production outage: nobody on my team can log in, fix this immediately."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"login\", \"urgent\": true}", strip: true}
+  - id: t06
+    vars: {ticket: "It would be great if you supported dark mode."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"feature\", \"urgent\": false}", strip: true}
+  - id: t07
+    vars: {ticket: "Please add support for exporting to CSV."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"feature\", \"urgent\": false}", strip: true}
+  - id: t08
+    vars: {ticket: "The export button shows an error and nothing downloads."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"bug\", \"urgent\": false}", strip: true}
+  - id: t09
+    vars: {ticket: "Where can I find your opening hours?"}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"other\", \"urgent\": false}", strip: true}
+  - id: t10
+    vars: {ticket: "Thanks, the new release works nicely."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"other\", \"urgent\": false}", strip: true}
+  - id: t11
+    vars: {ticket: "I can't sign in after you changed my email address."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"login\", \"urgent\": false}", strip: true}
+  - id: t12
+    vars: {ticket: "Payment failed and my account is locked, ASAP please help."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"billing\", \"urgent\": true}", strip: true}
+  - id: t13
+    vars: {ticket: "The invoice PDF is broken and shows blank pages."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"bug\", \"urgent\": false}", strip: true}
+  - id: t14
+    vars: {ticket: "Login page freezes when I enter my password."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"bug\", \"urgent\": false}", strip: true}
+  - id: t15
+    vars: {ticket: "Is there an error in my invoice? I think the tax is wrong."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"billing\", \"urgent\": false}", strip: true}
+  - id: t16
+    vars: {ticket: "Would you add support for single sign on login?"}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"feature\", \"urgent\": false}", strip: true}
+  - id: t17
+    vars: {ticket: "Charged for a seat I removed, please refund."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"billing\", \"urgent\": false}", strip: true}
+  - id: t18
+    vars: {ticket: "App error 500 when saving, deadline tomorrow, urgent!"}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"bug\", \"urgent\": true}", strip: true}
+  - id: t19
+    vars: {ticket: "URGENT: our whole team is locked out, cannot log in."}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"login\", \"urgent\": true}", strip: true}
+  - id: t20
+    vars: {ticket: "Can you tell me how many people use your product?"}
+    expect:
+      - {type: json_schema, schema: {type: object, required: [category, urgent], properties: {category: {enum: [billing, login, bug, feature, other]}, urgent: {type: boolean}}}}
+      - {type: exact, value: "{\"category\": \"other\", \"urgent\": false}", strip: true}

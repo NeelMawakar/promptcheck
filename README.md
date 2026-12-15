@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, and a pull-request check (command and GitHub Action) work; the worked example is next. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete; only real model providers are missing. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -133,3 +133,22 @@ jobs:
 ```
 
 It writes a summary to the job summary and uploads the HTML report as an artifact. Case files can run Python graders, so use `pull_request` (no secrets, read-only token on forks), not `pull_request_target`. The Action's YAML is checked by tests, and `pr-check` is tested against real temporary git repositories, but the Action itself has not been run on a GitHub runner yet.
+
+## Worked example: support-ticket triage
+
+Everything runs offline, from a fresh clone, in well under five minutes.
+
+```
+git clone https://github.com/NeelMawakar/promptcheck && cd promptcheck
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[dev]'
+promptcheck run examples/tickets/v1.yaml     # run 1: 12/20 pass
+promptcheck run examples/tickets/v2.yaml     # run 2: 18/20 pass
+promptcheck compare 1 2 --html report.html   # open report.html in a browser
+```
+
+`examples/tickets/` holds twenty invented support tickets (original text, CC0) that must be answered with JSON like `{"category": "billing", "urgent": false}`, in two versions of the prompt. Each case is checked for a well-formed reply (JSON schema) and for the labelled answer (exact match).
+
+**The "model" is a scripted stand-in.** The `fake` provider's `fake_rules` parameter is an ordered list of regex-to-reply rules, matched against the prompt. Version 2's rules are a different script, written so the example shows every kind of outcome; nothing here says anything about how real models respond to prompt wording, and the 12/20 and 18/20 are not benchmark results. What the example does show is the tool working: version 2 fixes seven cases (urgent tickets and keyword collisions such as "login page freezes"), breaks one (`t15`, an invoice error now routed to `bug`), and still fails `t12` because its urgency rule does not know "ASAP". `compare` reports 7 improved, 1 regressed, 12 unchanged, mean change +0.300 with a 95% interval of [+0.050, +0.550], and the HTML report shows the diff for `t15` first. Swapping the two versions makes `compare --fail-below 0.04` exit 1. These numbers are pinned by `tests/test_example.py`.
+
+To try the pull-request check, commit `v1.yaml` on a branch, edit it, and run `promptcheck pr-check examples/tickets/v1.yaml --base main`.
