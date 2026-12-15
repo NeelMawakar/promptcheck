@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, and paired comparison with bootstrap intervals work; the HTML report is next. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, and a self-contained HTML report work; the GitHub Action is next. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -95,3 +95,11 @@ Grader types: `exact`, `regex`, `json_schema`, `python` (`module:function`), `ll
 `promptcheck run FILE` executes every case (times its `repeat`) against the provider named by `model`. Only `fake` exists so far: it replies `echo: <prompt>` unless `params.fake_response` says otherwise, and `params.fake_latency` simulates slowness. Options: `--concurrency` (default 4), `--retries` (extra attempts, default 2), `--timeout` (seconds per attempt, default 30), `--backoff` (base delay; retry n waits `backoff * 2**(n-1)`, default 0.5).
 
 Rate limits and timeouts are retried; other provider errors are not. A job that still fails is reported with its error and does not stop the others. Exit codes: 0 all jobs succeeded, 1 at least one job failed, 2 the case file is invalid or the options/model are unusable (a broken setup, not a prompt failure). Outputs are printed JSON-escaped on one line. `RunResult.seconds` is wall time and includes waiting for a slot and backoff, not pure provider latency.
+
+## HTML report
+
+```
+promptcheck compare 1 2 --html report.html
+```
+
+Writes one file with the same numbers as the terminal output plus, for every paired case, each repeat's output as a word-level diff from run A to run B and the result of every check in both runs. Regressed cases come first, then improved (both open), then unchanged (collapsed). The file has inline CSS, no JavaScript and no external requests (a Content-Security-Policy tag forbids them), and every model output, case value and grader message is HTML-escaped, so it is safe to open or attach to a CI run. The diff compares at most 1500 words of the changed region per side and says so when it cuts.

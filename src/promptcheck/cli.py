@@ -14,6 +14,7 @@ from .graders import GraderSetupError, grade_results, job_passed, load_functions
 from .cases import CaseFileError, load
 from .compare import case_scores, compare
 from .judge import DEFAULT_JUDGE_MODEL, LabelFileError, evaluate_judge, grade_judges, load_labels
+from .report import render_report
 from .providers import FakeJudge, FakeProvider, RoutingProvider
 from .runner import RunConfig, run_suite
 from .store import CachedProvider, Pricing, Store, StoreError
@@ -155,13 +156,25 @@ def _compare(args: argparse.Namespace) -> int:
     with store:
         try:
             scores = []
+            data = []
             for rid in (args.run_a, args.run_b):
-                results = store.results(rid)
-                scores.append(case_scores(results, store.grades(rid)))
+                results, grades = store.results(rid), store.grades(rid)
+                data.append((results, grades))
+                scores.append(case_scores(results, grades))
             cmp = compare(scores[0], scores[1], args.confidence, args.resamples, args.seed)
+            if args.html:
+                page = render_report(store.summary(args.run_a), store.summary(args.run_b), cmp,
+                                     data[0][0], data[1][0], data[0][1], data[1][1])
         except (StoreError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    if args.html:
+        try:
+            Path(args.html).write_text(page, encoding="utf-8")
+        except OSError as e:
+            print(f"error: cannot write report: {e}", file=sys.stderr)
+            return 2
+        print(f"wrote {args.html}")
     for c in cmp.cases:
         if c.status != "unchanged" or args.all:
             print(f"{c.case_id}\t{c.status}\t{c.before:.2f} -> {c.after:.2f}")
@@ -213,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--confidence", type=float, default=0.95)
     c.add_argument("--resamples", type=int, default=10_000)
     c.add_argument("--seed", type=int, default=0)
+    c.add_argument("--html", metavar="FILE", help="also write a self-contained HTML report")
     c.add_argument("--all", action="store_true", help="also list unchanged cases")
     c.add_argument("--fail-below", type=float, metavar="X",
                    help="exit 1 when the whole interval lies below -X (a regression larger than X)")
