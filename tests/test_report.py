@@ -84,3 +84,17 @@ def test_unwritable_report_path_is_an_error(tmp_path, capsys):
     capsys.readouterr()
     assert main(["compare", "1", "2", "--db", db, "--html", str(tmp_path / "no" / "r.html")]) == 2
     assert "cannot write" in capsys.readouterr().err
+
+
+def test_diff_keeps_unchanged_tail_after_a_truncated_middle():
+    d = diff_html("x " * 5000 + "END", "y " * 5000 + "END")
+    assert d.endswith("END</span>") is False and "END" in d and "only its start is compared" in d
+
+
+def test_markdown_escapes_suite_name():
+    from promptcheck.compare import compare
+    from promptcheck.report import render_markdown
+    from promptcheck.store import RunSummary
+    s = RunSummary(1, "x <img src=x> **b**", "fake", 0.0, 0.0, 1, 0, 0, 0, 0, 0.0)
+    md = render_markdown(s, s, compare({"a": 1.0}, {"a": 0.0}))
+    assert "<img" not in md and "\\*\\*b" in md

@@ -8,7 +8,9 @@ unrelated commits that landed on main after the branch started out of the result
 """
 from __future__ import annotations
 
+import contextlib
 import io
+import sys
 import subprocess
 import tarfile
 import tempfile
@@ -61,3 +63,20 @@ def extract(root: Path, commit: str, dest: Path) -> None:
 
 def temp_dir() -> tempfile.TemporaryDirectory:
     return tempfile.TemporaryDirectory(prefix="promptcheck-base-")
+
+
+@contextlib.contextmanager
+def isolated_imports():
+    """Forget modules imported (and sys.path entries added) inside the block.
+
+    Python grader modules are imported by name and cached, so without this the
+    head run would silently reuse the base run's copy of a module of the same name
+    and a pull request that edits or breaks a grader would pass unnoticed.
+    """
+    modules, path = set(sys.modules), list(sys.path)
+    try:
+        yield
+    finally:
+        for name in set(sys.modules) - modules:
+            del sys.modules[name]
+        sys.path[:] = path

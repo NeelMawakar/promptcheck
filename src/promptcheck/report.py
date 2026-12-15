@@ -83,7 +83,6 @@ def diff_html(a: str, b: str) -> str:
     mid_a, mid_b = ta[head:len(ta) - tail], tb[head:len(tb) - tail]
     if len(mid_a) > MAX_DIFF_TOKENS or len(mid_b) > MAX_DIFF_TOKENS:
         mid_a, mid_b = mid_a[:MAX_DIFF_TOKENS], mid_b[:MAX_DIFF_TOKENS]
-        tail = 0  # the tail no longer lines up with a truncated middle
         note = (f'<span class="muted"> [the changed region is longer than {MAX_DIFF_TOKENS} words; '
                 "only its start is compared]</span>")
     out: list[str] = [escape("".join(ta[:head]))]
@@ -179,11 +178,16 @@ def render_report(a: RunSummary, b: RunSummary, cmp: Comparison,
     return "".join(parts)
 
 
+def _md_escape(text: str) -> str:
+    """The suite name comes from the case file, so neutralise HTML and Markdown syntax."""
+    return re.sub(r"([\\`*_{}\[\]()#+!|~>-])", r"\\\1", escape(text))
+
+
 def render_markdown(a: RunSummary, b: RunSummary, cmp: Comparison, fail_below: float | None = None,
                     limit: int = 20) -> str:
     """Short GitHub-flavoured summary for a job summary or PR comment. Case ids are
-    restricted to a safe alphabet by the case-file validator, so they need no escaping."""
-    lines = [f"### promptcheck: {a.suite}", "",
+    restricted to a safe alphabet by the case-file validator; the suite name is escaped."""
+    lines = [f"### promptcheck: {_md_escape(a.suite)}", "",
              f"Baseline run {a.id} vs this change, run {b.id} ({len(cmp.cases)} paired cases).", "",
              "| improved | regressed | unchanged | mean change in pass rate | "
              f"{cmp.confidence:.0%} interval |", "|---|---|---|---|---|",

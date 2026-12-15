@@ -114,3 +114,16 @@ def test_extract_skips_escaping_and_link_entries(tmp_path):
     finally:
         prcheck._git = orig
     assert (dest / "ok.txt").exists() and not (tmp_path / "evil.txt").exists() and not (dest / "ln").exists()
+
+
+def test_python_grader_edited_in_the_change_is_seen(repo, tmp_path, capsys):
+    # the base and head copies of one module have the same name: the head run must not reuse the base's
+    git(repo, "checkout", "-q", "main")
+    (repo / "g.py").write_text("def ok(output):\n    return True\n")
+    text = GOOD % "".join(f"  - id: c{i}\n    vars: {{text: t}}\n    expect: [{{type: python, function: 'g:ok'}}]\n" for i in range(6))
+    (repo / "cases.yaml").write_text(text)
+    git(repo, "add", "."); git(repo, "commit", "-qm", "grader")
+    git(repo, "checkout", "-qb", "break-grader")
+    (repo / "g.py").write_text("def ok(output):\n    return False\n")
+    assert run_check(repo, tmp_path) == 1
+    assert "6 regressed" in capsys.readouterr().out
