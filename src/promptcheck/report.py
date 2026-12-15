@@ -83,8 +83,8 @@ def diff_html(a: str, b: str) -> str:
     mid_a, mid_b = ta[head:len(ta) - tail], tb[head:len(tb) - tail]
     if len(mid_a) > MAX_DIFF_TOKENS or len(mid_b) > MAX_DIFF_TOKENS:
         mid_a, mid_b = mid_a[:MAX_DIFF_TOKENS], mid_b[:MAX_DIFF_TOKENS]
-        note = (f'<span class="muted"> [the changed region is longer than {MAX_DIFF_TOKENS} words; '
-                "only its start is compared]</span>")
+        note = (f'<span class="muted"> [the changed region is longer than {MAX_DIFF_TOKENS} tokens (words and spaces); '
+                "only its start is compared, then the unchanged tail]</span>")
     out: list[str] = [escape("".join(ta[:head]))]
     run_kind, run = "=", []
 
