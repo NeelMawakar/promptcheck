@@ -175,3 +175,24 @@ def simulate(pop: Population, tolerance: float, alpha: float, trials: int, seed:
         used += n
     return Outcome(counts["regression"] / trials, counts["safe"] / trials, counts[None] / trials,
                    used / trials, trials)
+
+
+def _table() -> None:
+    """`python -m promptcheck.sequential`: the simulation rows quoted in the README, from one fixed seed."""
+    rng = random.Random(1)
+    print("100 made-up cases, alpha 0.05, 2000 random orders per row")
+    for label, mean, tol in (("mean on tolerance", -0.10, 0.10), ("mean 0, tolerance 0", 0.0, 0.0),
+                             ("drop 0.20, tolerance 0.10", -0.20, 0.10), ("drop 0.02, tolerance 0.10", -0.02, 0.10),
+                             ("drop 0.30, tolerance 0.05", -0.30, 0.05)):
+        o = simulate(population(100, mean, rng), tol, 0.05, 2000, 1)
+        print(f"{label}: regression {o.stopped_regression:.3f}, safe {o.stopped_safe:.3f}, "
+              f"undecided {o.undecided:.3f}, mean cases {o.mean_cases:.1f}")
+    pop = population(50, 0.0, rng)
+    n = simulate(pop, 0.0, 0.05, 300, 3, rule="peeking", resamples=200, min_cases=10)
+    s = simulate(pop, 0.0, 0.05, 2000, 3)
+    print(f"50 cases, mean 0, tolerance 0: peeking bootstrap wrong stops {n.stopped_regression + n.stopped_safe:.3f} "
+          f"(300 orders); sequential {s.stopped_regression + s.stopped_safe:.4f} (2000 orders)")
+
+
+if __name__ == "__main__":
+    _table()

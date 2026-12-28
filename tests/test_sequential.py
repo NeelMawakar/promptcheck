@@ -47,10 +47,15 @@ def test_population_has_exact_mean_and_range():
 
 def test_finite_population_certainty_at_the_end():
     # 10 cases, suite mean exactly -0.5 vs tolerance 0.1: after 9 cases the last one cannot rescue the null.
-    t = SequentialTest(10, tolerance=0.1, alpha=0.05)
-    for d in [-1.0] * 9:
+    # 10 cases, tolerance 0.1 (null mean 0.45 on the y scale). After 7 cases of y = 0 the other 3 would need
+    # a mean of 1.5 to reach it: impossible, so the verdict is certain at case 7 even with alpha = 1e-12,
+    # where betting alone could not get there.
+    t = SequentialTest(10, tolerance=0.1, alpha=1e-12)
+    for d in [-1.0] * 6:
         t.update(d)
-    assert t.verdict == "regression"
+    assert t.verdict is None
+    t.update(-1.0)
+    assert t.verdict == "regression" and t.t == 7
 
 
 def test_verdict_is_sticky():
@@ -153,3 +158,18 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert "did not fall" in capsys.readouterr().out
     assert main(["sequential", str(good), str(good), "--db", db, "--alpha", "2"]) == 2
     assert main(["sequential", str(good), str(tmp_path / "missing.yaml"), "--db", db]) == 2
+
+
+def test_hedged_capital_is_the_average_of_both_sides():
+    import math
+    t = SequentialTest(1000, tolerance=0.0, alpha=0.05)
+    for d in (0.2, -0.1, 0.3):
+        t.update(d)
+    expect = math.log((math.exp(t.log_up) + math.exp(t.log_down)) / 2)
+    assert t.log_hedged == pytest.approx(expect)
+    assert t.log_up != t.log_down
+    # first bet by hand: lambda = sqrt(2 ln 20 / (0.25/1 * 1 * ln 2)), capped at 0.5/m = 1; y = 0.6, m = 0.5
+    t = SequentialTest(1000, tolerance=0.0, alpha=0.05)
+    t.update(0.2)
+    lam = min(math.sqrt(2 * math.log(20) / (0.25 / 1 * 1 * math.log(2))), 1.0)
+    assert t.log_up == pytest.approx(math.log(1 + lam * (0.6 - 0.5 * 1000 / 1000)), rel=1e-6)
