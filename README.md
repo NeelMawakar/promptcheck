@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API); a provider for the emberlm server has been run against real (tiny) models, with a recorded 4-bit comparison; `promptcheck power` estimates how many cases a check needs. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API); a provider for the emberlm server has been run against real (tiny) models, with a recorded 4-bit comparison; `promptcheck power` estimates how many cases a check needs; `promptcheck sequential` stops a comparison as soon as the answer is clear, with a false alarm rate that holds however often it looks. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -87,6 +87,28 @@ and prints the smallest number of cases whose simulated power reaches `--power` 
 Example (2026-12-28, 4 vCPU Xeon, `--sims 100 --resamples 300`, about 5 s): a drop of 0.10 from 0.80 with `--icc 0.5` needs 188 cases at 1 repeat and 59 at 3.
 
 **Assumptions you must check** (they change the answer a lot): `--icc` is how much of the pass/fail variation is between cases rather than between repeats (1 = every case always passes or always fails, so repeats add nothing; 0 = every case has the same chance, so repeats are as good as cases). I do not know yours; the default 0.5 is a guess, and a later item will estimate it from stored runs. The drop is spread proportionally over all cases; a drop that hits only a few cases needs more. Bootstrap resamples default to 500 here (10,000 in `compare`), which only adds noise to the simulation. Checked by simulation in `tests/test_power.py`: with no drop the rule fires 1.7%, 2.7% and 3.2% of the time at 20, 50 and 150 cases (600 simulated suites each, baseline 0.8, icc 0.5, error about 0.5 to 0.7 points), near the nominal 2.5% one-sided rate.
+
+## Stopping early
+
+```
+promptcheck sequential examples/old.yaml examples/new.yaml --tolerance 0.05 --alpha 0.05
+```
+
+Runs the cases both files share in a random order, a few at a time (`--batch`), and stops as soon as the evidence is decisive: **regression** (the mean pass rate fell by more than `--tolerance`; exit 1), **safe** (it did not; exit 0) or **undecided** after every case (exit 0, and not evidence of no change). Both runs are stored, so `promptcheck compare` can describe them afterwards.
+
+Why not just rerun `compare` after every case? Checking an ordinary interval repeatedly and stopping at the first decisive one inflates false alarms. The test here (a betting test, `sequential.py`, after Waudby-Smith & Ramdas 2024) keeps `--alpha` as a bound on a wrong stop *at any time at once*. Simulated in `tests/test_sequential.py` and by hand (`python -c` snippet in docs/DECISIONS.md; 100 or 50 made-up cases, Python 3.13, 4-core CPU, 2026-12-28):
+
+| Situation (changes in pass rate, tolerance) | Result |
+| --- | --- |
+| mean exactly on the tolerance (-0.10 vs 0.10), 2000 random orders, 100 cases | wrong stops 0.2%; 99.9% ran all cases |
+| mean 0 vs tolerance 0, same | wrong stops 0.4% |
+| drop of 0.20 vs tolerance 0.10 | "regression" in 100% of orders, mean 59.6 of 100 cases |
+| drop of 0.02 vs tolerance 0.10 | "safe" in 100%, mean 62.6 of 100 cases |
+| drop of 0.30 vs tolerance 0.05 | "regression" in 100%, mean 29.7 of 100 cases |
+| 50 cases, mean 0, naive rule: bootstrap rerun after every case from case 10, 300 orders | wrong stops 19.7% (nominal 5%) |
+| same suite, the sequential test, 2000 orders | wrong stops 0.05% |
+
+Limits: it is conservative (it rarely stops when the truth is near the tolerance, which is the price of the guarantee); the claim is about *this suite's own* mean change, not cases you might add later; the numbers are from made-up populations, not real model runs; judge-graded cases work but are not simulated.
 
 ## Storage and cache
 
