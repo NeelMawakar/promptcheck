@@ -86,7 +86,20 @@ and prints the smallest number of cases whose simulated power reaches `--power` 
 `--cases N` reports the power of a given size instead. A normal-approximation formula gives the starting guess and is printed beside the simulated answer.
 Example (2026-12-28, 4 vCPU Xeon, `--sims 100 --resamples 300`, about 5 s): a drop of 0.10 from 0.80 with `--icc 0.5` needs 188 cases at 1 repeat and 59 at 3.
 
-**Assumptions you must check** (they change the answer a lot): `--icc` is how much of the pass/fail variation is between cases rather than between repeats (1 = every case always passes or always fails, so repeats add nothing; 0 = every case has the same chance, so repeats are as good as cases). I do not know yours; the default 0.5 is a guess, and a later item will estimate it from stored runs. The drop is spread proportionally over all cases; a drop that hits only a few cases needs more. Bootstrap resamples default to 500 here (10,000 in `compare`), which only adds noise to the simulation. Checked by simulation in `tests/test_power.py`: with no drop the rule fires 1.7%, 2.7% and 3.2% of the time at 20, 50 and 150 cases (600 simulated suites each, baseline 0.8, icc 0.5, error about 0.5 to 0.7 points), near the nominal 2.5% one-sided rate.
+**Assumptions you must check** (they change the answer a lot): `--icc` is how much of the pass/fail variation is between cases rather than between repeats (1 = every case always passes or always fails, so repeats add nothing; 0 = every case has the same chance, so repeats are as good as cases). I do not know yours; the default 0.5 is a guess, and `promptcheck flaky` estimates it from a stored run. The drop is spread proportionally over all cases; a drop that hits only a few cases needs more. Bootstrap resamples default to 500 here (10,000 in `compare`), which only adds noise to the simulation. Checked by simulation in `tests/test_power.py`: with no drop the rule fires 1.7%, 2.7% and 3.2% of the time at 20, 50 and 150 cases (600 simulated suites each, baseline 0.8, icc 0.5, error about 0.5 to 0.7 points), near the nominal 2.5% one-sided rate.
+
+## Flaky cases
+
+```
+promptcheck run suite.yaml     # with `repeat: 5` or so on the cases
+promptcheck flaky 7            # 7 = the run id
+```
+
+Lists every case whose repeats both passed and failed, with a Wilson 95% interval for its pass rate (so "2 of 3" visibly says little), and the share of cases that disagreed with themselves. `--all` also lists stable cases; `--max-flaky 0.2` exits 1 when more than 20% are flaky.
+
+It also estimates the intraclass correlation (ICC): the share of pass/fail variation that is between cases rather than between repeats of one case (one-way ANOVA estimator, unbalanced form, bootstrap interval over cases). Feed it to `promptcheck power --icc`. Checked in `tests/test_flaky.py`: on data generated with a known ICC (0.1, 0.5, 0.9; 2 and 5 repeats; 400 cases) the estimate lands within 0.1 and the interval contains the truth.
+
+Limits: a case that always agrees is not "stable", only "not seen to disagree" (a case failing 5% of the time shows no disagreement in 5 repeats 77% of the time); the ICC is undefined when nothing varies and rough below about 20 cases; errored jobs count as failures, so an outage looks like flakiness; runs are judged one at a time, not pooled.
 
 ## Storage and cache
 
