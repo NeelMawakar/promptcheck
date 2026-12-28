@@ -91,7 +91,7 @@ Example (2026-12-28, 4 vCPU Xeon, `--sims 100 --resamples 300`, about 5 s): a dr
 ## Stopping early
 
 ```
-promptcheck sequential examples/old.yaml examples/new.yaml --tolerance 0.05 --alpha 0.05
+promptcheck sequential baseline.yaml new.yaml --tolerance 0.05 --alpha 0.05
 ```
 
 Runs the cases both files share in a random order, a few at a time (`--batch`), and stops as soon as the evidence is decisive: **regression** (the mean pass rate fell by more than `--tolerance`; exit 1), **safe** (it did not; exit 0) or **undecided** after every case (exit 0, and not evidence of no change). Both runs are stored, so `promptcheck compare` can describe them afterwards.
