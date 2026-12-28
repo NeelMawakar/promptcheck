@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete; only real model providers are missing. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API). [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -43,6 +43,22 @@ A job passes when every entry in its case's `expect` list passes; `run` prints P
 - `json_schema`: parses the output as JSON (one Markdown code fence that is the whole output is accepted; text around it is not; `NaN` and `Infinity` are rejected) and checks it against `schema`. The checker is hand-written and supports `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`/`maxItems`, `minimum`/`maximum` (and exclusive forms), `minLength`/`maxLength`, `pattern`, `anyOf`/`allOf`/`oneOf`/`not`. Any other keyword (`$ref`, `if`, `format`, ...) is a validation error, not silently ignored.
 - `python`: `function: "module:name"`. The function gets `(output)` or `(output, vars)` and returns a bool or `(bool, reason)`. The module is imported from the case file's folder, which is added to `sys.path` for the whole process (a file there named like a standard module can shadow it, and two case files sharing a module name in one process collide). Required positional parameters are counted: `(output)` or `(output, vars)`; parameters with defaults are never filled. This runs your code: only use case files you trust. An exception inside the function fails that check; a module that cannot be imported stops the run before any model call.
 - `llm_judge`: `rubric` (text), optional `model` (default `fake-judge`) and `pass_score` (0 to 1, default 0.5). The judge gets the rubric, the rendered prompt and the output, and must reply with JSON `{"score": 0..1, "reason": "..."}`; the check passes when `score >= pass_score`. The first JSON object with a `score` in the reply is used, so prose or a code fence around it is fine. A judge call that fails (after the usual retries) or replies with something unusable **fails** the check with the reason; it never passes silently. Judge calls go through the response cache. Only the offline `fake-judge` exists so far: a keyword heuristic that scores the share of the rubric's words (4+ letters) found in the output, so write its rubric as a keyword list. It is fooled by negation and paraphrase on purpose; it makes the pipeline testable and says nothing about real judge models. Judge tokens and cost are not recorded yet. A malicious output could try to instruct a real judge; the prompt tells it to ignore instructions in the answer, which reduces but does not remove that risk.
+
+## Real providers
+
+Name the model with a prefix in the case file:
+
+```
+model: anthropic:<model name>     # Messages API; needs ANTHROPIC_API_KEY
+model: openai:<model name>        # chat completions; OPENAI_API_KEY optional
+```
+
+- **Keys** come only from environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`). They are not stored in the database, not printed (error text is scrubbed of them), and not followed to another host on a redirect. A missing key exits 2 before any call.
+- **Base URLs:** `ANTHROPIC_BASE_URL` (default `https://api.anthropic.com`) and `OPENAI_BASE_URL` (default `https://api.openai.com/v1`, include the version). Point the second at a local server (llama.cpp, Ollama, vLLM, ...) with e.g. `OPENAI_BASE_URL=http://localhost:8080/v1`. Plain `http` is refused except for localhost, so a key never crosses the network in clear text. Model names after the prefix may contain colons (`openai:llama3:8b`).
+- **Params** forwarded: `temperature`, `top_p`, `max_tokens` (Anthropic defaults to 1024), `stop`. Any other key (including a typo) is an error for that job instead of being silently dropped.
+- **Judges** can use the same prefixes (`model:` on an `llm_judge` check, or in a judge-eval labels file).
+- **Errors:** 408/409/429/5xx and dropped or timed-out connections are retried; other 4xx and malformed replies (not JSON, no text, wrong shape) fail the job with a short reason and are not retried. Replies over 8 MB are refused.
+- **Tested** against a local HTTP server that imitates each API, including malformed replies, truncated bodies, redirects and refused connections (`tests/test_http_providers.py`). **No live API call has been made**, so differences between the real services and my reading of their documentation (response fields for unusual stop reasons, tool-use blocks, streaming, which are not used) are untested. Tokens are the provider's own counts; costs still need `--price-in` / `--price-out`.
 
 ## Storage and cache
 
@@ -92,9 +108,9 @@ Grader types: `exact`, `regex`, `json_schema`, `python` (`module:function`), `ll
 
 ## Running
 
-`promptcheck run FILE` executes every case (times its `repeat`) against the provider named by `model`. Only `fake` exists so far: it replies `echo: <prompt>` unless `params.fake_response` says otherwise, and `params.fake_latency` simulates slowness. Options: `--concurrency` (default 4), `--retries` (extra attempts, default 2), `--timeout` (seconds per attempt, default 30), `--backoff` (base delay; retry n waits `backoff * 2**(n-1)`, default 0.5).
+`promptcheck run FILE` executes every case (times its `repeat`) against the provider named by `model`. `model` is `fake`, `anthropic:<model>` or `openai:<model>` (see Real providers below). `fake` replies `echo: <prompt>` unless `params.fake_response` says otherwise, and `params.fake_latency` simulates slowness. Options: `--concurrency` (default 4), `--retries` (extra attempts, default 2), `--timeout` (seconds per attempt, default 30), `--backoff` (base delay; retry n waits `backoff * 2**(n-1)`, default 0.5).
 
-Rate limits and timeouts are retried; other provider errors are not. A job that still fails is reported with its error and does not stop the others. Exit codes: 0 all jobs succeeded, 1 at least one job failed, 2 the case file is invalid or the options/model are unusable (a broken setup, not a prompt failure). Outputs are printed JSON-escaped on one line. `RunResult.seconds` is wall time and includes waiting for a slot and backoff, not pure provider latency.
+Rate limits (waiting at least the server's `Retry-After`, capped at 300 s), timeouts, 5xx and dropped connections are retried; other provider errors are not. A job that still fails is reported with its error and does not stop the others. Exit codes: 0 all jobs succeeded, 1 at least one job failed, 2 the case file is invalid or the options/model are unusable (a broken setup, not a prompt failure). Outputs are printed JSON-escaped on one line. `RunResult.seconds` is wall time and includes waiting for a slot and backoff, not pure provider latency.
 
 ## HTML report
 

@@ -39,7 +39,7 @@ def test_run_prints_one_line_per_attempt_group(tmp_path, capsys):
 def test_run_rejects_unknown_model_and_bad_config(tmp_path, capsys):
     f = tmp_path / "s.yaml"
     f.write_text(EX.read_text().replace("model: fake", "model: gpt-x"))
-    assert main(["run", str(f), "--db", str(tmp_path / "t.db")]) == 2 and "no provider yet" in capsys.readouterr().err
+    assert main(["run", str(f), "--db", str(tmp_path / "t.db")]) == 2 and "unknown model" in capsys.readouterr().err
     assert main(["run", str(EX), "--db", str(tmp_path / "t.db"), "--concurrency", "0"]) == 2
 
 

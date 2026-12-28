@@ -16,7 +16,8 @@ from .compare import case_scores, compare
 from .judge import DEFAULT_JUDGE_MODEL, LabelFileError, evaluate_judge, grade_judges, load_labels
 from . import prcheck
 from .report import render_markdown, render_report
-from .providers import FakeJudge, FakeProvider, RoutingProvider
+from .http_providers import PrefixRouter
+from .providers import FakeJudge, FakeProvider
 from .runner import RunConfig, run_suite
 from .store import CachedProvider, Pricing, Store, StoreError
 
@@ -55,13 +56,15 @@ def _execute(args: argparse.Namespace) -> tuple[int, int | None]:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2, None
-    if suite.model != "fake":
-        print(f"error: model {suite.model!r} has no provider yet; only 'fake' is available", file=sys.stderr)
-        return 2, None
+    router = PrefixRouter(PROVIDERS)
     judge_models = {g.get("model", DEFAULT_JUDGE_MODEL) for c in suite.cases for g in c.expect if g["type"] == "llm_judge"}
-    unknown = sorted(judge_models - set(PROVIDERS))
-    if unknown:
-        print(f"error: judge model {unknown[0]!r} has no provider yet; available: {', '.join(sorted(PROVIDERS))}", file=sys.stderr)
+    try:
+        if suite.model == "fake-judge":
+            raise ValueError("'fake-judge' only answers judge prompts; use 'fake' as the suite model")
+        for m in [suite.model, *sorted(judge_models)]:
+            router.resolve(m)  # fails before any call if the model is unknown or its key is missing
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 2, None
     try:
         fns = load_functions(suite, Path(args.file).resolve().parent)
@@ -70,7 +73,7 @@ def _execute(args: argparse.Namespace) -> tuple[int, int | None]:
         print(f"error: {e}", file=sys.stderr)
         return 2, None
     with store:
-        provider = RoutingProvider(PROVIDERS)
+        provider = router
         if not args.no_cache:
             provider = CachedProvider(provider, store)
         try:
@@ -130,10 +133,13 @@ def _judge_eval(args: argparse.Namespace) -> int:
     except (LabelFileError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    if labels.model not in PROVIDERS:
-        print(f"error: judge model {labels.model!r} has no provider yet; available: {', '.join(sorted(PROVIDERS))}", file=sys.stderr)
+    router = PrefixRouter(PROVIDERS)
+    try:
+        router.resolve(labels.model)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 2
-    ag, notes = asyncio.run(evaluate_judge(labels, RoutingProvider(PROVIDERS), config))
+    ag, notes = asyncio.run(evaluate_judge(labels, router, config))
     for n in notes:
         print(f"note: {n}")
     print(f"judge {labels.model} vs human labels, {ag.n} items (pass threshold {labels.pass_score})")
