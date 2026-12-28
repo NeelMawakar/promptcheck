@@ -79,6 +79,7 @@ async def complete_with_retries(
     """Call the provider under the retry rules. Returns (response, error, attempts);
     exactly one of response and error is set. Shared by runs and the LLM judge."""
     last_error = "unknown error"
+    retry_after = None
     for attempt in range(1, config.retries + 2):
         try:
             # The slot is held only while calling, not while backing off,
@@ -86,14 +87,15 @@ async def complete_with_retries(
             async with gate:
                 return await _call(provider, request, config.timeout), None, attempt
         except _AttemptTimeout:
-            last_error, retryable = f"timed out after {config.timeout}s", True
+            last_error, retryable, retry_after = f"timed out after {config.timeout}s", True, None
         except ProviderError as e:
-            last_error, retryable = str(e), e.retryable
+            last_error, retryable, retry_after = str(e), e.retryable, e.retry_after
         except Exception as e:  # a provider bug must not kill the run
-            last_error, retryable = f"{type(e).__name__}: {e}", False
+            last_error, retryable, retry_after = f"{type(e).__name__}: {e}", False, None
         if not retryable or attempt > config.retries:
             break
-        await sleep(min(config.backoff * 2 ** min(attempt - 1, 30), MAX_BACKOFF))
+        # A server's Retry-After is a floor on our own backoff, never shorter.
+        await sleep(min(max(config.backoff * 2 ** min(attempt - 1, 30), retry_after or 0.0), MAX_BACKOFF))
     return None, last_error, attempt
 
 
