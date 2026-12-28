@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from promptcheck.cli import main
-from promptcheck.http_providers import (AnthropicProvider, OpenAIProvider, PrefixRouter, check_base_url,
+from promptcheck.http_providers import (AnthropicProvider, EmberProvider, OpenAIProvider, PrefixRouter, check_base_url,
                                         make_provider, parse_retry_after, split_model)
 from promptcheck.providers import ProviderError, Request
 from promptcheck.runner import RunConfig, complete_with_retries
@@ -399,3 +399,119 @@ def test_loopback_ignores_proxy_env(server, monkeypatch):
         assert dead.seen == [] and len(server.seen) == 1
     finally:
         dead.close()
+
+
+# ---- ember: the emberlm server, answered as server-sent events ----
+
+def sse(*events, tail=""):
+    return (200, {"content-type": "text/event-stream"},
+            ("".join("data: " + json.dumps(e) + "\n\n" for e in events) + tail).encode())
+
+
+EMBER_OK = sse({"token": 72, "text": "Hel"}, {"token": 5, "text": "lo "}, {"token": 9, "text": "wörld"}, {"done": True, "reason": "length"})
+
+
+def ember_req(**params):
+    return Request("ember:fp32", "ROMEO:", None, params)
+
+
+def test_ember_joins_token_text_and_counts_tokens(server):
+    server.script = [EMBER_OK]
+    r = run(EmberProvider(server.url).complete(ember_req(max_tokens=3, seed=4, temperature=0)))
+    assert (r.text, r.input_tokens, r.output_tokens) == ("Hello wörld", 0, 3)
+    path, headers, body = server.seen[0]
+    assert path == "/v1/generate" and body == {"prompt": "ROMEO:", "max_tokens": 3, "seed": 4, "temperature": 0}
+    assert "authorization" not in headers
+
+
+def test_ember_system_prompt_is_prepended_and_default_budget_is_sent(server):
+    server.script = [EMBER_OK]
+    run(EmberProvider(server.url).complete(Request("ember:x", "B", "A", {})))
+    assert server.seen[0][2] == {"prompt": "A\n\nB", "max_tokens": 128}
+
+
+def test_ember_rejects_params_the_server_would_reject(server):
+    with pytest.raises(ProviderError, match="unsupported params for ember: stop"):
+        run(EmberProvider(server.url).complete(ember_req(stop="x")))
+    assert server.seen == []
+
+
+@pytest.mark.parametrize("body,retry,msg", [
+    (sse({"token": 1, "text": "a"}), True, "before its done event"),                       # cut cleanly, no done
+    (sse({"token": 1, "text": "a"}, {"done": True, "reason": "cancelled"}), True, "cancelled"),
+    (sse({"token": 1, "text": "a"}, {"done": True, "reason": "context_full"}), False, "context is full"),
+    (sse({"token": 1, "text": "a"}, {"done": True, "reason": "length"}, {"token": 2, "text": "b"}), False, "after the done event"),
+    (sse({"token": 1}), False, "without text"),
+    (sse({"done": True}), False, "without a reason"),
+    (sse([1, 2]), False, "not an object"),
+    ((200, {}, b"data: {oops\n\n"), False, "not JSON"),
+])
+def test_ember_bad_streams_fail_with_a_reason(server, body, retry, msg):
+    server.script = [(body[0], body[1], body[2])]
+    with pytest.raises(ProviderError, match=msg) as e:
+        run(EmberProvider(server.url).complete(ember_req()))
+    assert e.value.retryable is retry
+
+
+def test_ember_stream_cut_mid_event_is_a_drop_not_a_format_error(server):
+    server.script = [(200, {}, b'data: {"token":1,"text":"a"}\n\ndata: {"tok')]
+    with pytest.raises(ProviderError, match="before its done event") as e:
+        run(EmberProvider(server.url).complete(ember_req()))
+    assert e.value.retryable
+
+
+def test_ember_accepts_crlf_raw_utf8_and_rejects_empty_body(server):
+    ev = lambda o: b"data: " + json.dumps(o, ensure_ascii=False).encode() + b"\r\n\r\n"
+    server.script = [(200, {}, ev({"token": 1, "text": "wörld ✓"}) + ev({"done": True, "reason": "length"}))]
+    assert run(EmberProvider(server.url).complete(ember_req())).text == "wörld ✓"
+    server.script = [(200, {}, b"")]
+    with pytest.raises(ProviderError, match="before its done event") as e:
+        run(EmberProvider(server.url).complete(ember_req()))
+    assert e.value.retryable
+
+
+def test_ember_labels_that_share_an_env_var_are_refused():
+    router = PrefixRouter({}, {})
+    router.resolve("ember:q4-0")
+    with pytest.raises(ValueError, match="both map to EMBER_URL_Q4_0"):
+        router.resolve("ember:q4_0")
+
+
+def test_ember_dropped_connection_is_retryable(server):
+    server.script = ["drop"]
+    with pytest.raises(ProviderError, match="dropped") as e:
+        run(EmberProvider(server.url).complete(ember_req()))
+    assert e.value.retryable
+
+
+def test_ember_http_errors_use_the_shared_retry_rules(server):
+    server.script = [(429, {"Retry-After": "2"}, b'{"error":"queue full"}')]
+    with pytest.raises(ProviderError) as e:
+        run(EmberProvider(server.url).complete(ember_req()))
+    assert e.value.retryable and e.value.retry_after == 2
+
+
+def test_ember_refuses_plain_http_to_other_hosts():
+    with pytest.raises(ValueError, match="refusing plain http"):
+        EmberProvider("http://example.com:8080")
+
+
+def test_ember_url_per_label_so_two_servers_can_be_compared():
+    env = {"EMBER_URL_FP32": "http://127.0.0.1:9001", "EMBER_URL_Q4_0": "http://127.0.0.1:9002", "EMBER_BASE_URL": "http://127.0.0.1:9003"}
+    router = PrefixRouter({}, env)
+    assert router.resolve("ember:fp32")[0].base_url == "http://127.0.0.1:9001"
+    assert router.resolve("ember:q4-0")[0].base_url == "http://127.0.0.1:9002"
+    assert router.resolve("ember:other")[0].base_url == "http://127.0.0.1:9003"
+    assert router.resolve("ember:fp32")[0] is router.resolve("ember:fp32")[0]
+    assert PrefixRouter({}, {}).resolve("ember:a")[0].base_url == "http://127.0.0.1:8080"
+    assert split_model("ember:fp32") == ("ember", "fp32") and split_model("ember:") is None
+
+
+def test_ember_in_a_suite_through_the_cli(server, tmp_path, monkeypatch, capsys):
+    server.script = [EMBER_OK]
+    monkeypatch.setenv("EMBER_BASE_URL", server.url)
+    case = tmp_path / "s.yaml"
+    case.write_text('name: s\nmodel: "ember:tiny"\nprompt: "{{p}}"\nparams: {max_tokens: 3, temperature: 0}\n'
+                    'cases:\n  - id: a\n    vars: {p: "ROMEO:"}\n    expect:\n      - {type: regex, pattern: "^Hello"}\n')
+    assert main(["run", str(case), "--db", str(tmp_path / "db")]) == 0
+    assert "1/1 jobs passed" in capsys.readouterr().out

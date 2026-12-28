@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API). [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API); a provider for the emberlm server has been run against real (tiny) models, with a recorded 4-bit comparison. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -51,6 +51,7 @@ Name the model with a prefix in the case file:
 ```
 model: anthropic:<model name>     # Messages API; needs ANTHROPIC_API_KEY
 model: openai:<model name>        # chat completions; OPENAI_API_KEY optional
+model: ember:<label>              # the emberlm server (raw language model), see below
 ```
 
 - **Keys** come only from environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`). They are not stored in the database, not printed (error text is scrubbed of them), and not followed to another host on a redirect. Keys are trimmed of surrounding whitespace and rejected if they contain spaces or non-ASCII characters. Requests to localhost ignore `HTTP_PROXY`. A missing key exits 2 before any call.
@@ -59,6 +60,20 @@ model: openai:<model name>        # chat completions; OPENAI_API_KEY optional
 - **Judges** can use the same prefixes (`model:` on an `llm_judge` check, or in a judge-eval labels file).
 - **Errors:** 408/409/429/5xx and dropped or timed-out connections are retried; other 4xx and malformed replies (not JSON, no text, wrong shape) fail the job with a short reason and are not retried. Replies over 8 MB are refused.
 - **Tested** against a local HTTP server that imitates each API, including malformed replies, truncated bodies, redirects and refused connections (`tests/test_http_providers.py`). **No live API call has been made**, so differences between the real services and my reading of their documentation (response fields for unusual stop reasons, tool-use blocks, streaming, which are not used) are untested. **Cache caveat:** the cache key holds the model name but not the base URL, so after pointing `OPENAI_BASE_URL` at a different server (or swapping the weights behind the same name) run `promptcheck runs --clear-cache` or use `--no-cache`, or a comparison will silently reuse the old answers. A timed-out attempt leaves its worker thread running until the 120 s socket timeout. Tokens are the provider's own counts; costs still need `--price-in` / `--price-out`.
+
+### Local models: emberlm
+
+`ember:<label>` talks to the [emberlm](https://github.com/NeelMawakar/emberlm) server (`POST /v1/generate`, answered as server-sent events). It is a raw
+language model, so the prompt is continued as written (a `system` text goes in front of it); there is no chat template. Params: `temperature`
+(0 = greedy), `top_p`, `max_tokens` (default 128 here) and `seed`; anything else is an error. No key, and plain http to localhost only. The label is
+only a name, but it is in the cache key and it picks the server: `ember:fp32` uses `EMBER_URL_FP32` if set, else `EMBER_BASE_URL`, else
+`http://127.0.0.1:8080`, so two servers can be compared in one database without clearing the cache as long as each gets its own label (the URL itself is not in the cache key: repoint a label and you must `--clear-cache`). Labels that map to the same variable (`q4-0`, `q4_0`) are refused. A stream that stops before its `done` event is a dropped
+connection and is retried; `context_full` fails the job. The server does not report input tokens (recorded as 0); output tokens are the number of streamed token events.
+
+`docs/results/2026-12-28-ember-fp32-vs-4bit.md` records the first comparison on real model outputs (command, hardware, date, both suites). Short version:
+full precision and 4-bit weights pass exactly the same cases (27/69 on a word-completion task, 1/128 on a harder next-word task), although 3 in 4 replies differ in their
+first 12 tokens, so the pass/fail check cannot see the difference that perplexity does (+1.1%). `examples/ember/make_cases.py` rebuilds the suites from Tiny Shakespeare.
+The ember provider is tested against a local imitation of the stream (`tests/test_http_providers.py`) and was also run once against real `ember_server` processes (the comparison above).
 
 ## Storage and cache
 
@@ -108,7 +123,7 @@ Grader types: `exact`, `regex`, `json_schema`, `python` (`module:function`), `ll
 
 ## Running
 
-`promptcheck run FILE` executes every case (times its `repeat`) against the provider named by `model`. `model` is `fake`, `anthropic:<model>` or `openai:<model>` (see Real providers below). `fake` replies `echo: <prompt>` unless `params.fake_response` says otherwise, and `params.fake_latency` simulates slowness. Options: `--concurrency` (default 4), `--retries` (extra attempts, default 2), `--timeout` (seconds per attempt, default 30), `--backoff` (base delay; retry n waits `backoff * 2**(n-1)`, default 0.5).
+`promptcheck run FILE` executes every case (times its `repeat`) against the provider named by `model`. `model` is `fake`, `anthropic:<model>`, `openai:<model>` or `ember:<label>` (see Real providers below). `fake` replies `echo: <prompt>` unless `params.fake_response` says otherwise, and `params.fake_latency` simulates slowness. Options: `--concurrency` (default 4), `--retries` (extra attempts, default 2), `--timeout` (seconds per attempt, default 30), `--backoff` (base delay; retry n waits `backoff * 2**(n-1)`, default 0.5).
 
 Rate limits (waiting at least the server's `Retry-After`, capped at 300 s), timeouts, 5xx and dropped connections are retried; other provider errors are not. A job that still fails is reported with its error and does not stop the others. Exit codes: 0 all jobs succeeded, 1 at least one job failed, 2 the case file is invalid or the options/model are unusable (a broken setup, not a prompt failure). Outputs are printed JSON-escaped on one line. `RunResult.seconds` is wall time and includes waiting for a slot and backoff, not pure provider latency.
 
