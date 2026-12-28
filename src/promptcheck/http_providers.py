@@ -31,11 +31,13 @@ from typing import Any, Callable
 from .providers import Provider, ProviderError, Request, Response
 
 MAX_REPLY_BYTES = 8 * 1024 * 1024
+# Below the runner's default 30 s attempt deadline is not possible for slow models, so this is
+# generous; a timed-out attempt leaves its worker thread running until this expires.
 DEFAULT_SOCKET_TIMEOUT = 120.0
 ANTHROPIC_VERSION = "2023-06-01"
 # Request params we know how to forward. Anything else is an error, not silently dropped:
 # a typo like `temprature` would otherwise change what is being measured without a sign.
-SAMPLING_PARAMS = {"temperature", "top_p", "max_tokens", "stop"}
+SAMPLING_PARAMS = {"temperature", "top_p", "max_tokens", "max_completion_tokens", "stop"}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -44,6 +46,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+# Loopback targets bypass HTTP(S)_PROXY so a key sent over plain http never goes to a proxy.
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
 
 
 def parse_retry_after(value: str | None, now: Callable[[], float] = time.time) -> float | None:
@@ -87,7 +91,11 @@ class _HttpProvider:
 
     def __init__(self, base_url: str, api_key: str | None, socket_timeout: float = DEFAULT_SOCKET_TIMEOUT):
         self.base_url = check_base_url(base_url)
-        self._key = api_key or None
+        key = api_key.strip() if api_key else None
+        if key and not (key.isascii() and key.isprintable() and " " not in key):
+            raise ValueError("the API key contains spaces or non-printable/non-ASCII characters; check the environment variable")
+        self._key = key or None
+        self._direct = _is_loopback(urllib.parse.urlsplit(self.base_url).hostname or "")
         self.socket_timeout = socket_timeout
 
     # subclasses fill these in
@@ -107,11 +115,19 @@ class _HttpProvider:
         return dict(request.params)
 
     def _post(self, request: Request) -> Response:
+        try:
+            return self._post_inner(request)
+        except ProviderError:
+            raise
+        except Exception as e:  # last resort: never let a library message carry the key out
+            raise ProviderError(f"{self.name} request failed: {type(e).__name__}: {self._scrub(str(e))[:200]}") from None
+
+    def _post_inner(self, request: Request) -> Response:
         body = json.dumps(self._body(request)).encode()
         req = urllib.request.Request(self._endpoint(), data=body, method="POST",
                                      headers={"content-type": "application/json", **self._headers()})
         try:
-            with _OPENER.open(req, timeout=self.socket_timeout) as resp:
+            with (_DIRECT_OPENER if self._direct else _OPENER).open(req, timeout=self.socket_timeout) as resp:
                 raw = resp.read(MAX_REPLY_BYTES + 1)
                 promised = resp.headers.get("Content-Length")
         except urllib.error.HTTPError as e:
@@ -189,6 +205,8 @@ class AnthropicProvider(_HttpProvider):
             if block.get("type") == "text":
                 _need(isinstance(block.get("text"), str), "text block without text", self.name)
                 parts.append(block["text"])
+        if data.get("stop_reason") == "max_tokens":
+            raise ProviderError("anthropic reply was cut off at max_tokens; raise params.max_tokens")
         usage = data.get("usage")
         return Response("".join(parts), _count(usage, "input_tokens"), _count(usage, "output_tokens"))
 
@@ -221,6 +239,8 @@ class OpenAIProvider(_HttpProvider):
         _need(isinstance(choices, list) and choices and isinstance(choices[0], dict), "no choices", self.name)
         msg = choices[0].get("message")
         _need(isinstance(msg, dict) and isinstance(msg.get("content"), str), "choice has no text content", self.name)
+        if choices[0].get("finish_reason") == "length":
+            raise ProviderError("openai reply was cut off by the token limit; raise params.max_tokens")
         usage = data.get("usage")
         return Response(msg["content"], _count(usage, "prompt_tokens"), _count(usage, "completion_tokens"))
 
@@ -247,8 +267,9 @@ def make_provider(prefix: str, env: dict[str, str] | None = None) -> Provider:
 
 class PrefixRouter:
     """Routes 'fake'-style exact names to registered providers and 'anthropic:x' /
-    'openai:x' to real ones, built on first use so a missing key is only an error
-    for a run that needs it. The prefix is stripped before the request is sent."""
+    'openai:x' to real ones, built on first use. `run` resolves every model up front,
+    so a missing key stops the run before any call (even one that would be all cache
+    hits). The prefix is stripped before the request is sent."""
 
     def __init__(self, exact: dict[str, Provider], env: dict[str, str] | None = None):
         self.exact = exact

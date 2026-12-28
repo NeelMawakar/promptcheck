@@ -348,3 +348,54 @@ def test_cli_missing_key_fails_before_any_call(tmp_path, monkeypatch, capsys):
     f = tmp_path / "c.yaml"; f.write_text(CASES.format(model="anthropic:m"))
     assert main(["run", str(f), "--db", str(tmp_path / "d.db")]) == 2
     assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
+
+
+# ---- review follow-ups
+
+@pytest.mark.parametrize("bad", ["sk-a\x00b", "sk a", "sk-\u00e9"])
+def test_bad_key_characters_are_rejected_without_echoing_the_key(bad):
+    with pytest.raises(ValueError) as ei:
+        AnthropicProvider(bad, "http://localhost:1")
+    assert bad not in str(ei.value)
+
+
+def test_key_with_trailing_newline_is_stripped_and_works(server):
+    server.script = [ok(ANTHROPIC_OK)]
+    run(AnthropicProvider(KEY + "\n", server.url).complete(req()))
+    assert server.seen[0][1]["x-api-key"] == KEY
+
+
+def test_unexpected_exception_is_scrubbed(server, monkeypatch):
+    p = OpenAIProvider(KEY, server.url)
+    monkeypatch.setattr(p, "_post_inner", lambda r: (_ for _ in ()).throw(RuntimeError(f"boom {KEY}")))
+    with pytest.raises(ProviderError) as ei:
+        run(p.complete(req()))
+    assert KEY not in str(ei.value) and "[key]" in str(ei.value)
+
+
+def test_truncated_generations_fail_loudly(server):
+    server.script = [ok({**ANTHROPIC_OK, "stop_reason": "max_tokens"})]
+    with pytest.raises(ProviderError, match="cut off") as ei:
+        run(AnthropicProvider(KEY, server.url).complete(req()))
+    assert not ei.value.retryable
+    server.script = [ok({"choices": [{"message": {"content": "par"}, "finish_reason": "length"}]})]
+    with pytest.raises(ProviderError, match="cut off"):
+        run(OpenAIProvider(None, server.url).complete(req()))
+
+
+def test_max_completion_tokens_is_forwarded(server):
+    server.script = [ok(OPENAI_OK)]
+    run(OpenAIProvider(None, server.url).complete(req(params={"max_completion_tokens": 64})))
+    assert server.seen[0][2]["max_completion_tokens"] == 64
+
+
+def test_loopback_ignores_proxy_env(server, monkeypatch):
+    dead = Fake(); dead.script = [ok(OPENAI_OK)]
+    monkeypatch.setenv("HTTP_PROXY", dead.url); monkeypatch.setenv("http_proxy", dead.url)
+    monkeypatch.delenv("NO_PROXY", raising=False); monkeypatch.delenv("no_proxy", raising=False)
+    server.script = [ok(OPENAI_OK)]
+    try:
+        run(OpenAIProvider(KEY, server.url).complete(req()))
+        assert dead.seen == [] and len(server.seen) == 1
+    finally:
+        dead.close()
