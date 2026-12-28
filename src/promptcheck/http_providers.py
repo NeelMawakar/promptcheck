@@ -10,7 +10,7 @@ Design rules, each pinned by a test:
     passed to the runner, which waits at least that long.
   * Malformed replies fail the job with a short reason; they are not retried.
 
-Model names pick the provider: `anthropic:<model>` or `openai:<model>`.
+Model names pick the provider: `anthropic:<model>`, `openai:<model>` or `ember:<label>`.
 """
 from __future__ import annotations
 
@@ -144,6 +144,9 @@ class _HttpProvider:
         if promised and promised.isdigit() and len(raw) < int(promised):
             # read(n) does not raise when the peer hangs up early, so check the length ourselves
             raise ProviderError(f"{self.name} connection dropped mid-reply ({len(raw)} of {promised} bytes)", True)
+        return self._decode(raw, promised is not None)
+
+    def _decode(self, raw: bytes, has_length: bool) -> Response:
         try:
             data = json.loads(raw)
         except ValueError:
@@ -245,7 +248,62 @@ class OpenAIProvider(_HttpProvider):
         return Response(msg["content"], _count(usage, "prompt_tokens"), _count(usage, "completion_tokens"))
 
 
-PREFIXES = ("anthropic", "openai")
+class EmberProvider(_HttpProvider):
+    """The emberlm server (https://github.com/NeelMawakar/emberlm): POST {base}/v1/generate, answered as a
+    stream of server-sent events, `data: {"token":N,"text":"..."}` per token and a final `data: {"done":true,"reason":"..."}`.
+
+    It is a raw language model, not a chat model: the prompt is continued as written (a system prompt is put
+    in front of it, then a blank line). It takes no key and speaks plain http, so it is for loopback only.
+    The stream is complete only if the `done` event arrived; a reply that stops before it is a dropped
+    connection and is retried. Input tokens are not reported by the server and are recorded as 0."""
+    name = "ember"
+    PARAMS = {"temperature", "top_p", "max_tokens", "seed"}
+
+    def __init__(self, base_url: str = "http://127.0.0.1:8080", socket_timeout: float = DEFAULT_SOCKET_TIMEOUT):
+        super().__init__(base_url, None, socket_timeout)
+
+    def _endpoint(self) -> str:
+        return self.base_url + "/v1/generate"
+
+    def _headers(self) -> dict[str, str]:
+        return {}
+
+    def _body(self, request: Request) -> dict[str, Any]:
+        bad = sorted(set(request.params) - self.PARAMS)
+        if bad:
+            raise ProviderError(f"unsupported params for ember: {', '.join(bad)} (supported: {', '.join(sorted(self.PARAMS))})")
+        prompt = f"{request.system}\n\n{request.prompt}" if request.system else request.prompt
+        return {"prompt": prompt, "max_tokens": 128, **request.params}  # the model name only labels the server
+
+    def _decode(self, raw: bytes, has_length: bool) -> Response:
+        text, tokens, reason = [], 0, None
+        for line in raw.decode("utf-8", "replace").split("\n"):
+            if not line.startswith("data:"):
+                continue
+            try:
+                ev = json.loads(line[5:])
+            except ValueError:
+                raise ProviderError("malformed ember reply: an event is not JSON") from None
+            _need(isinstance(ev, dict), "event is not an object", self.name)
+            if reason is not None:
+                raise ProviderError("malformed ember reply: data after the done event")
+            if ev.get("done") is True:
+                reason = ev.get("reason")
+                _need(isinstance(reason, str), "done event without a reason", self.name)
+            else:
+                _need(isinstance(ev.get("text"), str), "token event without text", self.name)
+                text.append(ev["text"])
+                tokens += 1
+        if reason is None:
+            raise ProviderError("ember stream ended before its done event (connection dropped)", True)
+        if reason == "cancelled":
+            raise ProviderError("ember cancelled the request", True)
+        if reason == "context_full":
+            raise ProviderError("ember reply was cut off because the context is full; shorten the prompt or max_tokens")
+        return Response("".join(text), 0, tokens)
+
+
+PREFIXES = ("anthropic", "openai", "ember")
 
 
 def split_model(model: str) -> tuple[str, str] | None:
@@ -265,9 +323,15 @@ def make_provider(prefix: str, env: dict[str, str] | None = None) -> Provider:
     raise ValueError(f"unknown provider prefix {prefix!r}")
 
 
+def ember_url(label: str, env: dict[str, str]) -> str:
+    """`ember:fp32` looks for EMBER_URL_FP32 first, so one run can compare two servers; then EMBER_BASE_URL."""
+    var = "EMBER_URL_" + "".join(c if c.isalnum() else "_" for c in label).upper()
+    return env.get(var) or env.get("EMBER_BASE_URL") or "http://127.0.0.1:8080"
+
+
 class PrefixRouter:
     """Routes 'fake'-style exact names to registered providers and 'anthropic:x' /
-    'openai:x' to real ones, built on first use. `run` resolves every model up front,
+    'openai:x' / 'ember:x' to real ones, built on first use. `run` resolves every model up front,
     so a missing key stops the run before any call (even one that would be all cache
     hits). The prefix is stripped before the request is sent."""
 
@@ -282,10 +346,15 @@ class PrefixRouter:
             return self.exact[model], model
         sp = split_model(model)
         if sp is None:
-            raise ValueError(f"unknown model {model!r}: use {', '.join(sorted(self.exact))}, or anthropic:<model> / openai:<model>")
-        if sp[0] not in self._real:
-            self._real[sp[0]] = make_provider(sp[0], self.env)
-        return self._real[sp[0]], sp[1]
+            raise ValueError(f"unknown model {model!r}: use {', '.join(sorted(self.exact))}, or anthropic:<model> / openai:<model> / ember:<label>")
+        key = model if sp[0] == "ember" else sp[0]  # each ember label may be a different server
+        if key not in self._real:
+            if sp[0] == "ember":
+                env = os.environ if self.env is None else self.env
+                self._real[key] = EmberProvider(ember_url(sp[1], env))
+            else:
+                self._real[key] = make_provider(sp[0], self.env)
+        return self._real[key], sp[1]
 
     async def complete(self, request: Request) -> Response:
         try:
