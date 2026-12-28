@@ -67,13 +67,13 @@ model: ember:<label>              # the emberlm server (raw language model), see
 language model, so the prompt is continued as written (a `system` text goes in front of it); there is no chat template. Params: `temperature`
 (0 = greedy), `top_p`, `max_tokens` (default 128 here) and `seed`; anything else is an error. No key, and plain http to localhost only. The label is
 only a name, but it is in the cache key and it picks the server: `ember:fp32` uses `EMBER_URL_FP32` if set, else `EMBER_BASE_URL`, else
-`http://127.0.0.1:8080`, so two servers (say full precision and 4-bit) can be compared in one database without clearing the cache. A stream that stops before its `done` event is a dropped
-connection and is retried; `context_full` fails the job. The server does not report input tokens, so they are recorded as 0.
+`http://127.0.0.1:8080`, so two servers can be compared in one database without clearing the cache as long as each gets its own label (the URL itself is not in the cache key: repoint a label and you must `--clear-cache`). Labels that map to the same variable (`q4-0`, `q4_0`) are refused. A stream that stops before its `done` event is a dropped
+connection and is retried; `context_full` fails the job. The server does not report input tokens (recorded as 0); output tokens are the number of streamed token events.
 
 `docs/results/2026-12-28-ember-fp32-vs-4bit.md` records the first comparison on real model outputs (command, hardware, date, both suites). Short version:
-full precision and 4-bit weights pass exactly the same cases (27/73 on a word-completion task, 1/128 on a harder next-word task), although 3 in 4 replies differ in their
+full precision and 4-bit weights pass exactly the same cases (27/69 on a word-completion task, 1/128 on a harder next-word task), although 3 in 4 replies differ in their
 first 12 tokens, so the pass/fail check cannot see the difference that perplexity does (+1.1%). `examples/ember/make_cases.py` rebuilds the suites from Tiny Shakespeare.
-The ember provider is tested against a local imitation of the stream (`tests/test_http_providers.py`) and was also run end to end against the real server.
+The ember provider is tested against a local imitation of the stream (`tests/test_http_providers.py`) and was also run once against real `ember_server` processes (the comparison above).
 
 ## Storage and cache
 

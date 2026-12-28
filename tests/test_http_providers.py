@@ -453,6 +453,30 @@ def test_ember_bad_streams_fail_with_a_reason(server, body, retry, msg):
     assert e.value.retryable is retry
 
 
+def test_ember_stream_cut_mid_event_is_a_drop_not_a_format_error(server):
+    server.script = [(200, {}, b'data: {"token":1,"text":"a"}\n\ndata: {"tok')]
+    with pytest.raises(ProviderError, match="before its done event") as e:
+        run(EmberProvider(server.url).complete(ember_req()))
+    assert e.value.retryable
+
+
+def test_ember_accepts_crlf_raw_utf8_and_rejects_empty_body(server):
+    ev = lambda o: b"data: " + json.dumps(o, ensure_ascii=False).encode() + b"\r\n\r\n"
+    server.script = [(200, {}, ev({"token": 1, "text": "wörld ✓"}) + ev({"done": True, "reason": "length"}))]
+    assert run(EmberProvider(server.url).complete(ember_req())).text == "wörld ✓"
+    server.script = [(200, {}, b"")]
+    with pytest.raises(ProviderError, match="before its done event") as e:
+        run(EmberProvider(server.url).complete(ember_req()))
+    assert e.value.retryable
+
+
+def test_ember_labels_that_share_an_env_var_are_refused():
+    router = PrefixRouter({}, {})
+    router.resolve("ember:q4-0")
+    with pytest.raises(ValueError, match="both map to EMBER_URL_Q4_0"):
+        router.resolve("ember:q4_0")
+
+
 def test_ember_dropped_connection_is_retryable(server):
     server.script = ["drop"]
     with pytest.raises(ProviderError, match="dropped") as e:

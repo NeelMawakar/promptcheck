@@ -144,9 +144,9 @@ class _HttpProvider:
         if promised and promised.isdigit() and len(raw) < int(promised):
             # read(n) does not raise when the peer hangs up early, so check the length ourselves
             raise ProviderError(f"{self.name} connection dropped mid-reply ({len(raw)} of {promised} bytes)", True)
-        return self._decode(raw, promised is not None)
+        return self._decode(raw)
 
-    def _decode(self, raw: bytes, has_length: bool) -> Response:
+    def _decode(self, raw: bytes) -> Response:
         try:
             data = json.loads(raw)
         except ValueError:
@@ -275,14 +275,15 @@ class EmberProvider(_HttpProvider):
         prompt = f"{request.system}\n\n{request.prompt}" if request.system else request.prompt
         return {"prompt": prompt, "max_tokens": 128, **request.params}  # the model name only labels the server
 
-    def _decode(self, raw: bytes, has_length: bool) -> Response:
+    def _decode(self, raw: bytes) -> Response:
         text, tokens, reason = [], 0, None
-        for line in raw.decode("utf-8", "replace").split("\n"):
-            if not line.startswith("data:"):
-                continue
+        lines = [l for l in raw.decode("utf-8", "replace").split("\n") if l.startswith("data:")]
+        for i, line in enumerate(lines):
             try:
                 ev = json.loads(line[5:])
             except ValueError:
+                if i == len(lines) - 1 and reason is None and not raw.endswith(b"\n"):
+                    break  # the stream was cut in the middle of an event: a dropped connection
                 raise ProviderError("malformed ember reply: an event is not JSON") from None
             _need(isinstance(ev, dict), "event is not an object", self.name)
             if reason is not None:
@@ -323,9 +324,13 @@ def make_provider(prefix: str, env: dict[str, str] | None = None) -> Provider:
     raise ValueError(f"unknown provider prefix {prefix!r}")
 
 
+def ember_var(label: str) -> str:
+    return "EMBER_URL_" + "".join(c if c.isascii() and c.isalnum() else "_" for c in label).upper()
+
+
 def ember_url(label: str, env: dict[str, str]) -> str:
     """`ember:fp32` looks for EMBER_URL_FP32 first, so one run can compare two servers; then EMBER_BASE_URL."""
-    var = "EMBER_URL_" + "".join(c if c.isalnum() else "_" for c in label).upper()
+    var = ember_var(label)
     return env.get(var) or env.get("EMBER_BASE_URL") or "http://127.0.0.1:8080"
 
 
@@ -339,6 +344,7 @@ class PrefixRouter:
         self.exact = exact
         self.env = env
         self._real: dict[str, Provider] = {}
+        self._vars: dict[str, str] = {}
 
     def resolve(self, model: str) -> tuple[Provider, str]:
         """Return (provider, model name to send). Raises ValueError if unavailable."""
@@ -350,6 +356,10 @@ class PrefixRouter:
         key = model if sp[0] == "ember" else sp[0]  # each ember label may be a different server
         if key not in self._real:
             if sp[0] == "ember":
+                var = ember_var(sp[1])
+                clash = self._vars.setdefault(var, sp[1])
+                if clash != sp[1]:
+                    raise ValueError(f"ember labels {clash!r} and {sp[1]!r} both map to {var}; rename one so they can be different servers")
                 env = os.environ if self.env is None else self.env
                 self._real[key] = EmberProvider(ember_url(sp[1], env))
             else:
