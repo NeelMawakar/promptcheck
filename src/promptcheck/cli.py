@@ -13,6 +13,7 @@ from pathlib import Path
 from .graders import GraderSetupError, grade_results, job_passed, load_functions
 from .cases import CaseFileError, load
 from .compare import case_scores, compare
+from . import flaky as fl
 from .judge import DEFAULT_JUDGE_MODEL, LabelFileError, evaluate_judge, grade_judges, load_labels
 from . import prcheck
 from .report import render_markdown, render_report
@@ -192,6 +193,47 @@ def _pr_check(args: argparse.Namespace) -> int:
                                        fail_below=args.fail_below))
 
 
+def _flaky(args: argparse.Namespace) -> int:
+    try:
+        store = Store(args.db)
+    except StoreError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    with store:
+        try:
+            out = fl.job_outcomes(store.results(args.run), store.grades(args.run))
+        except StoreError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    rows = fl.stability(out)
+    repeated = [r for r in rows if r.repeats >= 2]
+    if not repeated:
+        print(f"run {args.run} has no case with two or more repeats, so flakiness cannot be measured "
+              "(set `repeat:` in the case file)", file=sys.stderr)
+        return 2
+    flaky = [r for r in repeated if r.flaky]
+    for r in repeated:
+        if r.flaky or args.all:
+            mark = "\tFLAKY" if r.flaky else ""
+            print(f"{r.case_id}\t{r.passed}/{r.repeats} passed\t95% interval for its pass rate [{r.low:.2f}, {r.high:.2f}]{mark}")
+    print(f"{len(flaky)} of {len(repeated)} repeated cases disagreed with themselves "
+          f"({len(flaky) / len(repeated):.0%}); {len(rows) - len(repeated)} cases had a single repeat and were not judged")
+    est = fl.estimate_icc(out, seed=args.seed)
+    if est is None:
+        print("ICC (share of variation that is between cases): undefined (every outcome is the same, or too few cases)")
+    else:
+        print(f"ICC (share of variation that is between cases): {est.value:.2f}, 95% bootstrap interval "
+              f"[{est.low:.2f}, {est.high:.2f}] from {est.cases} cases with {est.mean_repeats:.1f} repeats on average"
+              + (f" (raw estimate {est.raw:.2f}, clipped)" if est.raw != est.value else ""))
+        print(f"for sizing a suite: promptcheck power ... --icc {est.value:.2f}")
+    if len(repeated) < 20:
+        print(f"warning: only {len(repeated)} repeated cases; both numbers are rough")
+    if args.max_flaky is not None and len(flaky) / len(repeated) > args.max_flaky:
+        print(f"too flaky: more than {args.max_flaky:.0%} of cases disagree with themselves")
+        return 1
+    return 0
+
+
 def _sequential(args: argparse.Namespace) -> int:
     try:
         a, b = load(args.file_a), load(args.file_b)
@@ -369,6 +411,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--all", action="store_true", help="also list unchanged cases")
     c.add_argument("--fail-below", type=float, metavar="X",
                    help="exit 1 when the whole interval lies below -X (a regression larger than X)")
+    k = sub.add_parser("flaky", help="find cases whose repeats disagree, and estimate how much variation is between cases")
+    k.add_argument("run", type=int, help="run id (the case file must use `repeat:` of 2 or more)")
+    k.add_argument("--db", default=DEFAULT_DB)
+    k.add_argument("--all", action="store_true", help="also list stable cases")
+    k.add_argument("--max-flaky", type=float, metavar="FRACTION", help="exit 1 when more than this share of repeated cases are flaky")
+    k.add_argument("--seed", type=int, default=0)
     w = sub.add_parser("power", help="simulate how many cases and repeats are needed to detect a drop in pass rate")
     w.add_argument("--baseline", type=float, required=True, help="pass rate of the current prompt, e.g. 0.8")
     w.add_argument("--drop", type=float, required=True, help="smallest fall in pass rate worth catching, e.g. 0.05")
@@ -417,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     if args.command == "judge-eval":
         return _judge_eval(args)
+    if args.command == "flaky":
+        return _flaky(args)
     if args.command == "sequential":
         return _sequential(args)
     if args.command == "power":

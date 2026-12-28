@@ -23,7 +23,7 @@ Target: December 28. Version 1 only talks to a fake model. Version 2 makes it us
 - [x] **Power analysis.** A command that says how many cases and repeats are needed to detect a given drop, checked by simulation.
 - [x] **Early stopping.** Stop a comparison once the answer is clear, using a method that stays valid when results are checked repeatedly. Simulations must show the false alarm rate stays within its limit.
 - [ ] **Pairwise judge.** Ask which of two outputs is better, in both orders, and measure position bias and agreement with human labels.
-- [ ] **Flaky cases.** Separate variation between repeats from differences between cases, and flag cases too unstable to trust.
+- [x] **Flaky cases.** Separate variation between repeats from differences between cases, and flag cases too unstable to trust.
 - [ ] **Cases from production logs.** Turn a log file into draft cases: remove near-duplicates with MinHash, pick a varied sample, and redact personal data before anything is written.
 
 ## Later
