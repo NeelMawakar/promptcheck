@@ -240,6 +240,36 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _power(args: argparse.Namespace) -> int:
+    from . import power as pw
+    try:
+        repeats = [int(x) for x in args.repeats.split(",")]
+        scenarios = [pw.Scenario(args.baseline, args.drop, r, args.icc) for r in repeats]
+        sim = dict(confidence=args.confidence, fail_below=args.fail_below, sims=args.sims,
+                   resamples=args.resamples, seed=args.seed)
+        print(f"detecting a drop of {args.drop:g} from a {args.baseline:g} pass rate (icc {args.icc:g}), rule: "
+              f"{args.confidence:.0%} interval entirely below -{args.fail_below:g}; {args.sims} simulated suites per size")
+        if args.cases is not None:
+            print("repeats  cases  power (simulated)   false alarm (no drop)")
+            for sc in scenarios:
+                null = pw.Scenario(sc.baseline, 0.0, sc.repeats, sc.icc)
+                pr, fa = pw.simulated_rate(sc, args.cases, **sim), pw.simulated_rate(null, args.cases, **sim)
+                print(f"{sc.repeats:>7}  {args.cases:>5}  {pr.value:.2f} +/- {pr.error:.2f}        {fa.value:.3f} +/- {fa.error:.3f}")
+            return 0
+        print(f"repeats  cases needed for {args.power:.0%} power   normal-approx guess   power there    false alarm there")
+        for sc in scenarios:
+            a = pw.cases_needed(sc, power=args.power, max_cases=args.max_cases, **sim)
+            if a.cases is None:
+                print(f"{sc.repeats:>7}  more than {args.max_cases} (power {a.power.value:.2f} at {args.max_cases})")
+                continue
+            print(f"{sc.repeats:>7}  {a.cases:>26}   {a.guess:>18}   {a.power.value:.2f} +/- {a.power.error:.2f}   "
+                  f"{a.false_alarm.value:.3f} +/- {a.false_alarm.error:.3f}")
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="promptcheck", description="Regression tests for LLM prompts.")
     parser.add_argument("--version", action="version", version=f"promptcheck {__version__}")
@@ -279,6 +309,20 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--all", action="store_true", help="also list unchanged cases")
     c.add_argument("--fail-below", type=float, metavar="X",
                    help="exit 1 when the whole interval lies below -X (a regression larger than X)")
+    w = sub.add_parser("power", help="simulate how many cases and repeats are needed to detect a drop in pass rate")
+    w.add_argument("--baseline", type=float, required=True, help="pass rate of the current prompt, e.g. 0.8")
+    w.add_argument("--drop", type=float, required=True, help="smallest fall in pass rate worth catching, e.g. 0.05")
+    w.add_argument("--repeats", default="1", help="repeats per case; a comma list tries each (default %(default)s)")
+    w.add_argument("--icc", type=float, default=0.5,
+                   help="share of pass/fail variation that is between cases rather than between repeats, 0 to 1 (default %(default)s)")
+    w.add_argument("--power", type=float, default=0.8)
+    w.add_argument("--cases", type=int, help="report the power of exactly this many cases instead of searching")
+    w.add_argument("--confidence", type=float, default=0.95)
+    w.add_argument("--fail-below", type=float, default=0.0, metavar="X", help="the rule of compare --fail-below (default 0)")
+    w.add_argument("--sims", type=int, default=200, help="simulated suites per size (default %(default)s)")
+    w.add_argument("--resamples", type=int, default=500, help="bootstrap resamples per suite (default %(default)s)")
+    w.add_argument("--max-cases", type=int, default=5000)
+    w.add_argument("--seed", type=int, default=0)
     p = sub.add_parser("pr-check", help="run a case file at the merge base and now, and fail on a regression")
     p.add_argument("file", help="case file inside a git repository")
     p.add_argument("--base", required=True, help="git ref of the target branch, e.g. origin/main")
@@ -299,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     if args.command == "judge-eval":
         return _judge_eval(args)
+    if args.command == "power":
+        return _power(args)
     if args.command == "pr-check":
         return _pr_check(args)
     if args.command == "compare":

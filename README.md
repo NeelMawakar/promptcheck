@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API); a provider for the emberlm server has been run against real (tiny) models, with a recorded 4-bit comparison. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API); a provider for the emberlm server has been run against real (tiny) models, with a recorded 4-bit comparison; `promptcheck power` estimates how many cases a check needs. [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -74,6 +74,19 @@ connection and is retried; `context_full` fails the job. The server does not rep
 full precision and 4-bit weights pass exactly the same cases (27/69 on a word-completion task, 1/128 on a harder next-word task), although 3 in 4 replies differ in their
 first 12 tokens, so the pass/fail check cannot see the difference that perplexity does (+1.1%). `examples/ember/make_cases.py` rebuilds the suites from Tiny Shakespeare.
 The ember provider is tested against a local imitation of the stream (`tests/test_http_providers.py`) and was also run once against real `ember_server` processes (the comparison above).
+
+## How many cases do I need?
+
+```
+promptcheck power --baseline 0.8 --drop 0.05 --repeats 1,3,5 --icc 0.5
+```
+
+simulates the same test `compare --fail-below` uses (paired percentile bootstrap, `--confidence`, fires when the whole interval is below `-X`; `--fail-below` defaults to 0 here)
+and prints the smallest number of cases whose simulated power reaches `--power` (default 80%), for each repeat count, with the Monte Carlo error and the false-alarm rate at that size.
+`--cases N` reports the power of a given size instead. A normal-approximation formula gives the starting guess and is printed beside the simulated answer.
+Example (2026-12-28, 4 vCPU Xeon, `--sims 100 --resamples 300`, about 5 s): a drop of 0.10 from 0.80 with `--icc 0.5` needs 188 cases at 1 repeat and 59 at 3.
+
+**Assumptions you must check** (they change the answer a lot): `--icc` is how much of the pass/fail variation is between cases rather than between repeats (1 = every case always passes or always fails, so repeats add nothing; 0 = every case has the same chance, so repeats are as good as cases). I do not know yours; the default 0.5 is a guess, and a later item will estimate it from stored runs. The drop is spread proportionally over all cases; a drop that hits only a few cases needs more. Bootstrap resamples default to 500 here (10,000 in `compare`), which only adds noise to the simulation. Checked by simulation in `tests/test_power.py`: with no drop the rule fires 1.7%, 2.7% and 3.2% of the time at 20, 50 and 150 cases (600 simulated suites each, baseline 0.8, icc 0.5, error about 0.5 to 0.7 points), near the nominal 2.5% one-sided rate.
 
 ## Storage and cache
 
