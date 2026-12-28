@@ -19,6 +19,7 @@ from .report import render_markdown, render_report
 from .http_providers import PrefixRouter
 from .providers import FakeJudge, FakeProvider
 from .runner import RunConfig, run_suite
+from .sequential_run import run_sequential
 from .store import CachedProvider, Pricing, Store, StoreError
 
 DEFAULT_DB = ".promptcheck/promptcheck.db"
@@ -191,6 +192,65 @@ def _pr_check(args: argparse.Namespace) -> int:
                                        fail_below=args.fail_below))
 
 
+def _sequential(args: argparse.Namespace) -> int:
+    try:
+        a, b = load(args.file_a), load(args.file_b)
+        config = RunConfig(args.concurrency, args.retries, args.timeout, args.backoff)
+        if not 0 <= args.tolerance < 1 or not 0 < args.alpha < 1:
+            raise ValueError("tolerance must be in [0, 1) and alpha in (0, 1)")
+    except CaseFileError as e:
+        for p in e.problems:
+            print(p.format(e.filename), file=sys.stderr)
+        return 2
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    router = PrefixRouter(PROVIDERS)
+    try:
+        for s in (a, b):
+            if s.model == "fake-judge":
+                raise ValueError("'fake-judge' only answers judge prompts; use 'fake' as the suite model")
+            for m in {s.model, *(g.get("model", DEFAULT_JUDGE_MODEL) for c in s.cases for g in c.expect if g["type"] == "llm_judge")}:
+                router.resolve(m)
+        fns_a = load_functions(a, Path(args.file_a).resolve().parent)
+        with prcheck.isolated_imports():
+            fns_b = load_functions(b, Path(args.file_b).resolve().parent)
+        store = Store(args.db)
+    except (ValueError, GraderSetupError, StoreError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    with store:
+        provider = router if args.no_cache else CachedProvider(router, store)
+        try:
+            res = asyncio.run(run_sequential(a, b, provider, config, fns_a=fns_a, fns_b=fns_b,
+                                             tolerance=args.tolerance, alpha=args.alpha, batch=args.batch, seed=args.seed))
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        ids = []
+        for suite, log in ((a, res.a), (b, res.b)):
+            rid = store.start_run(suite.name, suite.model, suite.prompt, config)
+            store.finish_run(rid, log.results, Pricing(0.0, 0.0))
+            store.save_grades(rid, log.grades)
+            ids.append(rid)
+    for name, extra in (("only in A", res.only_in_a), ("only in B", res.only_in_b)):
+        if extra:
+            print(f"{name} (not compared): {', '.join(extra)}")
+    print(f"stored runs {ids[0]} and {ids[1]} ({res.cases_run} of {res.cases_total} cases run)")
+    print(f"mean change in pass rate over the {res.cases_used} cases examined: {res.mean_delta:+.3f}")
+    if res.verdict == "regression":
+        print(f"stopped after {res.cases_used} cases: the pass rate fell by more than {args.tolerance} "
+              f"(sequential test, false alarm rate at most {args.alpha:.0%} however often it looks)")
+        return 1
+    if res.verdict == "safe":
+        print(f"stopped after {res.cases_used} cases: the pass rate did not fall by {args.tolerance} or more "
+              f"(sequential test, error rate at most {args.alpha:.0%})")
+        return 0
+    print(f"undecided after all {res.cases_total} cases: the mean change is too close to -{args.tolerance} to call. "
+          "This is not evidence that nothing changed.")
+    return 0
+
+
 def _compare(args: argparse.Namespace) -> int:
     try:
         store = Store(args.db)
@@ -323,6 +383,20 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--resamples", type=int, default=500, help="bootstrap resamples per suite (default %(default)s)")
     w.add_argument("--max-cases", type=int, default=5000)
     w.add_argument("--seed", type=int, default=0)
+    q = sub.add_parser("sequential", help="compare two case files, stopping as soon as the answer is clear")
+    q.add_argument("file_a", help="baseline case file")
+    q.add_argument("file_b", help="new case file (same case ids)")
+    q.add_argument("--tolerance", type=float, default=0.05, metavar="T",
+                   help="the largest drop in pass rate you accept (default %(default)s)")
+    q.add_argument("--alpha", type=float, default=0.05, help="error rate of a stop (default %(default)s)")
+    q.add_argument("--batch", type=int, default=4, help="cases run between looks, for concurrency (default %(default)s)")
+    q.add_argument("--seed", type=int, default=0, help="seed of the random case order")
+    q.add_argument("--db", default=DEFAULT_DB)
+    q.add_argument("--concurrency", type=int, default=4)
+    q.add_argument("--retries", type=int, default=2)
+    q.add_argument("--timeout", type=float, default=30.0)
+    q.add_argument("--backoff", type=float, default=0.5)
+    q.add_argument("--no-cache", action="store_true")
     p = sub.add_parser("pr-check", help="run a case file at the merge base and now, and fail on a regression")
     p.add_argument("file", help="case file inside a git repository")
     p.add_argument("--base", required=True, help="git ref of the target branch, e.g. origin/main")
@@ -343,6 +417,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     if args.command == "judge-eval":
         return _judge_eval(args)
+    if args.command == "sequential":
+        return _sequential(args)
     if args.command == "power":
         return _power(args)
     if args.command == "pr-check":
