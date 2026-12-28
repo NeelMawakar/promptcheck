@@ -36,9 +36,11 @@ class ProviderError(Exception):
     """A provider failure. `retryable` says whether trying again can help
     (rate limits, overload) or not (bad request, auth)."""
 
-    def __init__(self, message: str, retryable: bool = False):
+    def __init__(self, message: str, retryable: bool = False, retry_after: float | None = None):
         super().__init__(message)
         self.retryable = retryable
+        # Seconds the server asked us to wait (Retry-After); the runner waits at least this long.
+        self.retry_after = retry_after
 
 
 class Provider(Protocol):

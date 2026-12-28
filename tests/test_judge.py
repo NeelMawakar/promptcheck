@@ -207,7 +207,7 @@ def test_cli_judge_eval_min_kappa_gate(capsys):
 def test_cli_judge_eval_unknown_model(tmp_path, capsys):
     f = write(tmp_path, "rubric: x\nmodel: gpt-nine\nitems: [{id: 1, input: a, output: b, human: pass}]")
     assert main(["judge-eval", str(f)]) == 2
-    assert "no provider" in capsys.readouterr().err
+    assert "unknown model" in capsys.readouterr().err
 
 
 def test_cli_run_grades_with_judge_and_exits_nonzero_on_fail(tmp_path, capsys):
@@ -228,7 +228,7 @@ def test_cli_run_judge_passes(tmp_path, capsys):
 def test_cli_run_rejects_unknown_judge_model_before_any_call(tmp_path, capsys):
     f = write(tmp_path, SUITE.replace("fake-judge", "gpt-nine"))
     assert main(["run", str(f), "--db", str(tmp_path / "d.db")]) == 2
-    assert "judge model 'gpt-nine'" in capsys.readouterr().err
+    assert "unknown model 'gpt-nine'" in capsys.readouterr().err
 
 
 def test_validate_rejects_bad_judge_model(tmp_path, capsys):
