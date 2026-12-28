@@ -21,7 +21,7 @@ Target: December 28. Version 1 only talks to a fake model. Version 2 makes it us
 - [x] **Real providers.** Anthropic and OpenAI-compatible HTTP providers, the second also covering local model servers. Keys come only from environment variables and are never stored or logged. Rate limits and `Retry-After` are honored. Tested against a local HTTP server that imitates each API, including malformed replies and dropped connections; no live API calls in tests.
 - [x] **First real model run.** A provider for the emberlm server and a recorded comparison of full-precision against 4-bit weights. The first results in this project that do not come from a script, reported whatever they show.
 - [x] **Power analysis.** A command that says how many cases and repeats are needed to detect a given drop, checked by simulation.
-- [ ] **Early stopping.** Stop a comparison once the answer is clear, using a method that stays valid when results are checked repeatedly. Simulations must show the false alarm rate stays within its limit.
+- [x] **Early stopping.** Stop a comparison once the answer is clear, using a method that stays valid when results are checked repeatedly. Simulations must show the false alarm rate stays within its limit.
 - [ ] **Pairwise judge.** Ask which of two outputs is better, in both orders, and measure position bias and agreement with human labels.
 - [x] **Flaky cases.** Separate variation between repeats from differences between cases, and flag cases too unstable to trust.
 - [ ] **Cases from production logs.** Turn a log file into draft cases: remove near-duplicates with MinHash, pick a varied sample, and redact personal data before anything is written.
