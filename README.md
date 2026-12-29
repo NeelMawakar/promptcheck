@@ -2,7 +2,7 @@
 
 Regression tests for LLM prompts. Change a prompt or a model, and promptcheck shows which cases got better, which got worse, and whether the difference is more than noise.
 
-**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API); a provider for the emberlm server has been run against real (tiny) models, with a recorded 4-bit comparison; `promptcheck power` estimates how many cases a check needs; `promptcheck sequential` stops a comparison as soon as the answer is clear, with a false alarm rate that holds however often it looks. [ROADMAP.md](ROADMAP.md) tracks progress.
+**Status:** early. Case files, `validate`, an async runner with the offline fake provider, SQLite storage with a response cache, the deterministic graders, the LLM judge (offline fake only) with an agreement check, paired comparison with bootstrap intervals, a self-contained HTML report, a pull-request check (command and GitHub Action), and a worked example work. Version 1 is feature-complete. Version 2 has begun: Anthropic and OpenAI-compatible providers work, tested only against a local imitation server (never against a live API); a provider for the emberlm server has been run against real (tiny) models, with a recorded 4-bit comparison; `promptcheck power` estimates how many cases a check needs; `promptcheck sequential` stops a comparison as soon as the answer is clear, with a false alarm rate that holds however often it looks; `promptcheck pairwise-eval` and `promptcheck pairwise` ask a judge which of two answers is better in both orders and measure position bias (offline fake judges only). [ROADMAP.md](ROADMAP.md) tracks progress.
 
 ## The problem
 
@@ -141,6 +141,21 @@ promptcheck judge-eval examples/judge/labels.yaml [--min-kappa 0.6]
 The label file holds a `rubric`, optional `model` and `pass_score`, and `items` with `id`, `input`, `output` and a human `human: pass|fail`. The command runs the judge on every item and prints the confusion matrix, accuracy with a bootstrap interval, the accuracy of always guessing the majority label (the number to beat), Cohen's kappa (agreement beyond chance; 1 is perfect, 0 is chance, undefined if everything is one class) and the ids where judge and human disagree. A judge call that fails counts as a fail verdict and is noted. `--min-kappa` exits 1 below the threshold. Fewer than 30 items prints a warning.
 
 Measured on the shipped file with the offline fake judge (`promptcheck judge-eval examples/judge/labels.yaml`, 2026-12-14): 24 items, accuracy 0.792 (CI 0.625 to 0.958), majority baseline 0.542, kappa 0.589; it disagrees with the human on items 7 and 24 (paraphrase, negation-like wording it cannot read) and 14, 15, 16. These numbers describe a keyword heuristic on 24 hand-written items, not any real model.
+
+## Which of two answers is better? (pairwise judge)
+
+```
+promptcheck pairwise-eval examples/judge/pairs.yaml [--min-kappa 0.6] [--max-contradictions 0.1]
+promptcheck pairwise cases.yaml RUN_A RUN_B --criterion "..." [--model M]
+```
+
+Models shown two answers often lean towards the one in a particular slot. So every pair is judged **twice, once in each order**, and the two verdicts are combined cautiously: a pair has a winner only when both orders pick the same answer; otherwise it is a tie. The judge replies with `{"winner": "1" | "2" | "tie", "reason": "..."}`; verdicts are mapped back to the pair's own answers (`a`, `b`, `tie`).
+
+`pairwise-eval` takes a label file (`criterion`, optional `model`, and `items` with `id`, `input`, `a`, `b` and a human `human: a|b|tie`) and prints: the confusion matrix of human against combined verdict, accuracy with a bootstrap interval and the majority baseline, three-class Cohen's kappa, accuracy of each single order, **position lean** (+1 always picks the first slot, -1 the second, 0 neither; with an interval) and the **contradiction rate** (pairs where each order picked a different answer, with an interval). A failed or unusable judge call leaves that pair out of every figure and is noted. `--max-contradictions` and `--min-kappa` exit 1 when the judge is not trusted.
+
+`pairwise` takes the case file and two stored runs (same cases) and judges each case and repeat of run A against run B, in both orders, then prints B's score (win 1, tie 0.5, loss 0, averaged per case) with a bootstrap interval; 0.5 means no preference. Cases are the unit, as in `compare`. It needs a judge model: only offline fakes exist so far (`fake-pair`, `fake-pair-lazy`); real models work through the same `anthropic:` and `openai:` prefixes but were not tried here.
+
+Measured on `examples/judge/pairs.yaml` (24 original pairs, offline fake judges, `promptcheck pairwise-eval`, 2026-12-29, x86-64, 4 cores). The fake judge `fake-pair` ignores position and counts rubric keywords: accuracy 0.875 (CI 0.750 to 1.000), majority baseline 0.542, kappa 0.788, 0 contradictions, lean 0. `fake-pair-lazy` is built to favour the first slot unless the second answer is clearly better: lean +0.125, 3 of 24 pairs contradict themselves, and its accuracy from a single order is 0.750, but the combined verdict is back at 0.875. That last number is a property of this constructed judge and 24 pairs, not a finding about real models. Both fakes miss the same three items (22 to 24), where the human prefers a paraphrase to keyword stuffing.
 
 ## Comparing runs
 
