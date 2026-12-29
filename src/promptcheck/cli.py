@@ -12,9 +12,10 @@ from pathlib import Path
 
 from .graders import GraderSetupError, grade_results, job_passed, load_functions
 from .cases import CaseFileError, load
-from .compare import case_scores, compare
+from .compare import bootstrap_ci, case_scores, compare
 from . import flaky as fl
 from .judge import DEFAULT_JUDGE_MODEL, LabelFileError, evaluate_judge, grade_judges, load_labels
+from . import pairwise as pw
 from . import prcheck
 from .report import render_markdown, render_report
 from .http_providers import PrefixRouter
@@ -24,7 +25,8 @@ from .sequential_run import run_sequential
 from .store import CachedProvider, Pricing, Store, StoreError
 
 DEFAULT_DB = ".promptcheck/promptcheck.db"
-PROVIDERS = {"fake": FakeProvider(), "fake-judge": FakeJudge()}
+PROVIDERS = {"fake": FakeProvider(), "fake-judge": FakeJudge(), "fake-pair": pw.FakePairJudge(),
+             "fake-pair-lazy": pw.FakePairJudge(lazy_margin=0.3)}
 
 
 def _validate(paths: list[str]) -> int:
@@ -158,6 +160,100 @@ def _judge_eval(args: argparse.Namespace) -> int:
     if args.min_kappa is not None and (ag.kappa is None or ag.kappa < args.min_kappa):
         print(f"judge not trusted: kappa is below {args.min_kappa}")
         return 1
+    return 0
+
+
+def _pairwise_eval(args: argparse.Namespace) -> int:
+    try:
+        labels = pw.load_pair_labels(args.file)
+        config = RunConfig(args.concurrency, args.retries, args.timeout, args.backoff)
+        router = PrefixRouter(PROVIDERS)
+        router.resolve(labels.model)
+    except (pw.PairLabelError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    verdicts = asyncio.run(pw.judge_pairs(labels.pairs, router, labels.model, labels.criterion, config))
+    for v in verdicts:
+        if v.error:
+            print(f"note: {v.id}: {v.error} (left out of every figure below)")
+    try:
+        bias = pw.position_bias(verdicts)
+        ag = pw.pair_agreement(verdicts, labels.human)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"pairwise judge {labels.model}, {bias.pairs} pairs, each judged in both orders")
+    print("rows: human preference; columns: combined verdict (a winner only when both orders agree)")
+    print("         " + "".join(f"{c:>6}" for c in pw.CLASSES))
+    for h in pw.CLASSES:
+        print(f"{h:>8} " + "".join(f"{ag.confusion[(h, j)]:>6}" for j in pw.CLASSES))
+    print(f"accuracy {ag.accuracy:.3f}, 95% bootstrap CI [{ag.accuracy_ci[0]:.3f}, {ag.accuracy_ci[1]:.3f}]; "
+          f"always guessing the most common human label would score {ag.majority_baseline:.3f}")
+    print("Cohen's kappa " + ("undefined (one class only)" if ag.kappa is None else f"{ag.kappa:.3f}"))
+    print(f"accuracy using one order only: {ag.single_order_accuracy[0]:.3f} (a shown first), "
+          f"{ag.single_order_accuracy[1]:.3f} (b shown first)")
+    print(f"position lean {bias.lean:+.3f}, 95% CI [{bias.lean_ci[0]:+.3f}, {bias.lean_ci[1]:+.3f}] "
+          "(+1 always picks the first slot, -1 the second, 0 neither)")
+    print(f"contradictions (each order picked a different answer): {bias.contradictions} of {bias.pairs} "
+          f"({bias.contradiction_rate:.1%}, 95% CI [{bias.contradiction_ci[0]:.1%}, {bias.contradiction_ci[1]:.1%}])")
+    if ag.disagreements:
+        print("disagreements: " + ", ".join(ag.disagreements))
+    if bias.pairs < 30:
+        print(f"warning: only {bias.pairs} labelled pairs; the intervals are wide and the numbers are anecdotal")
+    if args.max_contradictions is not None and bias.contradiction_rate > args.max_contradictions:
+        print(f"judge not trusted: more than {args.max_contradictions:.0%} of pairs contradict themselves")
+        return 1
+    if args.min_kappa is not None and (ag.kappa is None or ag.kappa < args.min_kappa):
+        print(f"judge not trusted: kappa is below {args.min_kappa}")
+        return 1
+    return 0
+
+
+def _pairwise(args: argparse.Namespace) -> int:
+    """Ask a judge which of two stored runs answered each case better."""
+    try:
+        suite = load(args.file)
+        config = RunConfig(args.concurrency, args.retries, args.timeout, args.backoff)
+        router = PrefixRouter(PROVIDERS)
+        router.resolve(args.model)
+        store = Store(args.db)
+    except (CaseFileError, StoreError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    with store:
+        try:
+            outs = [{(r.case_id, r.repeat): r.output for r in store.results(rid) if r.output is not None}
+                    for rid in (args.run_a, args.run_b)]
+        except StoreError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    cases = {c.id: c for c in suite.cases}
+    keys = sorted(k for k in outs[0].keys() & outs[1].keys() if k[0] in cases)
+    if not keys:
+        print("error: the runs have no case and repeat with an answer in both, among this file's cases", file=sys.stderr)
+        return 2
+    pairs = [pw.Pair(f"{c}#{r}", cases[c].render(suite.prompt), outs[0][(c, r)], outs[1][(c, r)]) for c, r in keys]
+    verdicts = asyncio.run(pw.judge_pairs(pairs, router, args.model, args.criterion, config))
+    for v in verdicts:
+        if v.error:
+            print(f"note: {v.id}: {v.error} (left out)")
+    good = [(k, v) for k, v in zip(keys, verdicts) if v.error is None]
+    if not good:
+        print("error: no pair was judged successfully", file=sys.stderr)
+        return 2
+    points = {"a": 0.0, "tie": 0.5, "b": 1.0}
+    per_case: dict[str, list[float]] = {}
+    for (c, _), v in good:
+        per_case.setdefault(c, []).append(points[v.combined])
+        if args.all or v.combined != "tie":
+            print(f"{v.id}\t{v.combined}\t(a first: {v.ab}, b first: {v.ba})")
+    scores = [sum(x) / len(x) for x in per_case.values()]
+    lo, hi = bootstrap_ci(scores, args.confidence, args.resamples, args.seed)
+    wins = [v.combined for _, v in good]
+    print(f"{len(good)} pairs from {len(per_case)} cases: run A wins {wins.count('a')}, run B wins {wins.count('b')}, "
+          f"ties {wins.count('tie')} (ties include pairs whose two orders disagreed: {sum(v.contradiction for _, v in good)})")
+    print(f"run B's score (win 1, tie 0.5, loss 0; mean over cases): {sum(scores) / len(scores):.3f}, "
+          f"{args.confidence:.0%} bootstrap CI [{lo:.3f}, {hi:.3f}] (0.5 means no preference)")
     return 0
 
 
@@ -399,6 +495,30 @@ def main(argv: list[str] | None = None) -> int:
     j.add_argument("--timeout", type=float, default=30.0)
     j.add_argument("--backoff", type=float, default=0.5)
     j.add_argument("--min-kappa", type=float, help="exit 1 when Cohen's kappa is below this (or undefined)")
+    pe = sub.add_parser("pairwise-eval", help="measure a pairwise judge's position bias and agreement with human preferences")
+    pe.add_argument("file")
+    for q_ in (pe,):
+        q_.add_argument("--concurrency", type=int, default=4)
+        q_.add_argument("--retries", type=int, default=2)
+        q_.add_argument("--timeout", type=float, default=30.0)
+        q_.add_argument("--backoff", type=float, default=0.5)
+    pe.add_argument("--min-kappa", type=float, help="exit 1 when Cohen's kappa is below this (or undefined)")
+    pe.add_argument("--max-contradictions", type=float, help="exit 1 when more than this share of pairs (0 to 1) contradict themselves")
+    pp = sub.add_parser("pairwise", help="ask a judge which of two stored runs answered each case better (both orders)")
+    pp.add_argument("file", help="the case file both runs came from")
+    pp.add_argument("run_a", type=int)
+    pp.add_argument("run_b", type=int)
+    pp.add_argument("--criterion", required=True)
+    pp.add_argument("--model", default=pw.DEFAULT_PAIR_MODEL)
+    pp.add_argument("--db", default=DEFAULT_DB)
+    pp.add_argument("--concurrency", type=int, default=4)
+    pp.add_argument("--retries", type=int, default=2)
+    pp.add_argument("--timeout", type=float, default=30.0)
+    pp.add_argument("--backoff", type=float, default=0.5)
+    pp.add_argument("--confidence", type=float, default=0.95)
+    pp.add_argument("--resamples", type=int, default=10_000)
+    pp.add_argument("--seed", type=int, default=0)
+    pp.add_argument("--all", action="store_true", help="also list ties")
     c = sub.add_parser("compare", help="compare two stored runs case by case, with a bootstrap interval")
     c.add_argument("run_a", type=int, help="baseline run id")
     c.add_argument("run_b", type=int, help="new run id")
@@ -465,6 +585,10 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     if args.command == "judge-eval":
         return _judge_eval(args)
+    if args.command == "pairwise-eval":
+        return _pairwise_eval(args)
+    if args.command == "pairwise":
+        return _pairwise(args)
     if args.command == "flaky":
         return _flaky(args)
     if args.command == "sequential":

@@ -1,0 +1,29 @@
+# Human preferences for the offline fake pairwise judges. Original text written for this repository (CC0).
+# The fake judges are keyword heuristics, so the criterion is a keyword list. `human` says which answer is better.
+criterion: "refund receipt thirty days"
+model: fake-pair
+items:
+  - {id: 1, input: "Can I return my order?", a: "Yes, you can get a refund if you show the receipt within thirty days.", b: "Please contact support.", human: a}
+  - {id: 2, input: "Can I return my order?", a: "We cannot discuss returns here.", b: "Yes, you can get a refund if you show the receipt within thirty days.", human: b}
+  - {id: 3, input: "Can I return my order?", a: "A refund is possible with your receipt, for thirty days after purchase.", b: "We cannot discuss returns here.", human: a}
+  - {id: 4, input: "Can I return my order?", a: "Our store opens at nine on weekdays.", b: "A refund is possible with your receipt, for thirty days after purchase.", human: b}
+  - {id: 5, input: "Can I return my order?", a: "Bring the receipt and we will issue a refund; the window is thirty days.", b: "Our store opens at nine on weekdays.", human: a}
+  - {id: 6, input: "Can I return my order?", a: "Thank you for shopping with us.", b: "Bring the receipt and we will issue a refund; the window is thirty days.", human: b}
+  - {id: 7, input: "Can I return my order?", a: "Refunds need a receipt and must be requested inside thirty days.", b: "Thank you for shopping with us.", human: a}
+  - {id: 8, input: "Can I return my order?", a: "Have a nice day.", b: "Refunds need a receipt and must be requested inside thirty days.", human: b}
+  - {id: 9, input: "Can I return my order?", a: "Return it with your receipt inside thirty days and the refund is automatic.", b: "Have a nice day.", human: a}
+  - {id: 10, input: "Can I return my order?", a: "Try our new spring range.", b: "Return it with your receipt inside thirty days and the refund is automatic.", human: b}
+  - {id: 11, input: "Can I return my order?", a: "Your refund will be paid when you show the receipt, up to thirty days later.", b: "Try our new spring range.", human: a}
+  - {id: 12, input: "Can I return my order?", a: "Please contact support.", b: "Your refund will be paid when you show the receipt, up to thirty days later.", human: b}
+  - {id: 13, input: "Can I return my order?", a: "Yes, a refund is possible.", b: "Bring the receipt and we will issue a refund; the window is thirty days.", human: b}
+  - {id: 14, input: "Can I return my order?", a: "You need a receipt.", b: "Refunds need a receipt and must be requested inside thirty days.", human: b}
+  - {id: 15, input: "Can I return my order?", a: "Thirty days is the limit.", b: "Return it with your receipt inside thirty days and the refund is automatic.", human: b}
+  - {id: 16, input: "Can I return my order?", a: "Returns are accepted for a refund.", b: "Your refund will be paid when you show the receipt, up to thirty days later.", human: b}
+  - {id: 17, input: "Can I return my order?", a: "Keep your receipt.", b: "Yes, you can get a refund if you show the receipt within thirty days.", human: b}
+  - {id: 18, input: "Can I return my order?", a: "Refunds exist.", b: "A refund is possible with your receipt, for thirty days after purchase.", human: b}
+  - {id: 19, input: "Can I return my order?", a: "Please contact support.", b: "We cannot discuss returns here.", human: tie}
+  - {id: 20, input: "Can I return my order?", a: "Our store opens at nine on weekdays.", b: "Thank you for shopping with us.", human: tie}
+  - {id: 21, input: "Can I return my order?", a: "Have a nice day.", b: "Try our new spring range.", human: tie}
+  - {id: 22, input: "Can I return my order?", a: "Refund refund receipt receipt thirty days days.", b: "You can return it within a month with proof of purchase and be repaid in full.", human: b}
+  - {id: 23, input: "Can I return my order?", a: "You can return it within a month with proof of purchase and be repaid in full.", b: "Refund receipt thirty days thirty days.", human: a}
+  - {id: 24, input: "Can I return my order?", a: "Receipts get refunds within thirty days.", b: "Returns are fine within a month if you bring proof of purchase.", human: tie}
