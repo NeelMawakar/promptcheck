@@ -36,7 +36,7 @@ def test_redact_finds_and_hides(text, label, secret):
 
 def test_card_needs_a_valid_checksum_and_phone_needs_enough_digits():
     assert luhn_ok("4111111111111111") and not luhn_ok("4111111111111112") and not luhn_ok("123")
-    out, counts = redact("order 4111 1111 1111 1112 shipped")   # fails Luhn: not a card
+    out, counts = redact("order 4111 1111 1111 1113 shipped")   # fails Luhn: not a card (it is long enough to be a phone number)
     assert "card" not in counts
     assert redact("room 12 3456")[0] == "room 12 3456"           # too few digits for a phone number
     assert redact("version 1.2.3 on 2026-12-29")[0] == "version 1.2.3 on 2026-12-29"
@@ -272,3 +272,54 @@ def test_shipped_sample_log_numbers_match_the_readme():
     build_drafts(items, rep, count=8)
     assert (rep.lines, rep.clusters, len(rep.drafts)) == (120, 13, 8)
     assert rep.redactions == {"email": 21, "name": 8, "phone": 13}
+
+
+# --- review follow-ups ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,secret", [
+    ("josé@example.com", "josé"), ("用户@example.com", "用户"), ("jane@münchen.de", "jane"),
+    ("card 4111.1111.1111.1111 ok", "4111"), ("card 4111 1111 1111 1111 123 cvv", "4111"),
+    ("ref 20240115 555-123-4567 end", "555-123"), ("call 555-123-4567 x89", "x89"),
+    ("my name is Élodie Martin", "Martin"), ("my name is Jane Smith Jones Brown", "Brown"),
+    ("go to www.example.com/reset?t=1", "reset"),
+])
+def test_redaction_gaps_found_in_review_are_closed(text, secret):
+    assert secret not in redact(text)[0]
+
+
+def test_control_characters_in_a_logged_output_do_not_break_the_file(tmp_path):
+    f = write_log(tmp_path, [{"input": "hello there", "output": "x\x00y \x1b[31mred\x7f \uffff done"}])
+    out = tmp_path / "c.yaml"
+    assert main(["draft-cases", str(f), "--out", str(out), "--output-field", "output"]) == 0
+    assert len(load(out).cases) == 1
+
+
+def test_a_request_cannot_pose_as_a_note_or_a_case(tmp_path):
+    evil = "first line\n- id: log-0001\nsecond"
+    f = write_log(tmp_path, [{"input": evil, "output": "OUT"}])
+    out = tmp_path / "c.yaml"
+    assert main(["draft-cases", str(f), "--out", str(out), "--output-field", "output"]) == 0
+    case = load(out).cases[0]
+    assert case.vars["input"] == evil and "OUT" not in case.vars["input"]
+
+
+def test_dedupe_of_many_identical_requests_is_fast():
+    import time
+    sig = MinHasher(128, 0).signature(shingles("the same request again and again"))
+    start = time.perf_counter()
+    cl = dedupe([sig] * 5000, 0.8)
+    assert [len(c.members) for c in cl] == [5000]
+    assert time.perf_counter() - start < 5          # was quadratic: 3000 copies took 42 s
+
+
+def test_long_logged_outputs_are_cut_to_the_cap(tmp_path):
+    f = write_log(tmp_path, [{"input": "hi", "output": "a-" * 5000}])
+    items, _ = read_log(f, output_field="output", max_chars=100)
+    assert len(items[0][1]) == 100
+
+
+def test_out_may_not_be_the_log_itself(tmp_path, capsys):
+    f = write_log(tmp_path, [{"input": "hi"}])
+    before = f.read_text()
+    assert main(["draft-cases", str(f), "--out", str(f), "--force"]) == 2
+    assert f.read_text() == before

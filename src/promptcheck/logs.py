@@ -23,19 +23,18 @@ from pathlib import Path
 
 # --- redaction -----------------------------------------------------------------
 
-_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
-_URL = re.compile(r"\b(?:https?|ftp)://[^\s<>\"']+", re.I)
+_EMAIL = re.compile(r"[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)*\.[^\W\d_]{2,}")
+_URL = re.compile(r"\b(?:(?:https?|ftp)://|www\.)[^\s<>\"']+", re.I)
 _KEY = re.compile(r"\b(?:sk|pk|rk|ghp|gho|ghs|xox[abprs]|AKIA|AIza)[-_A-Za-z0-9]{12,}\b")
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]*")
 _LONG_SECRET = re.compile(r"\b(?=[A-Za-z0-9+/_\-]*\d)(?=[A-Za-z0-9+/_\-]*[A-Za-z])[A-Za-z0-9+/_\-]{32,}={0,2}")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
 _SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-_CARD = re.compile(r"\b(?:\d[ \-]?){12,18}\d\b")
+_CARD = re.compile(r"(?<!\d)(?:\d[ .\-]?){12,}\d(?!\d)")
 _IPV4 = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
 _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b|\b(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?\b")
-_PHONE = re.compile(r"(?<![\w.])\+?\d[\d ().\-]{7,}\d(?![\w])")
-_DATE = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4})\b")
-_LABELLED = re.compile(r"\b((?i:my name is|i am called|i'm called|name:|call me))\s+([A-Z][\w'\-]+(?:\s+[A-Z][\w'\-]+){0,2})")
+_PHONE = re.compile(r"(?<![\w.])\+?\d[\d ().\-]{7,}\d(?:\s?(?:x|ext\.?)\s?\d{1,5})?(?![\w])")
+_LABELLED = re.compile(r"\b((?i:my name is|i am called|i'm called|name:|call me))\s+([A-ZÀ-ÖØ-Þ][\w'\-]+(?:\s+[A-ZÀ-ÖØ-Þ][\w'\-]+){0,3})")
 
 
 def luhn_ok(digits: str) -> bool:
@@ -54,12 +53,21 @@ def luhn_ok(digits: str) -> bool:
 
 
 def _card(m: re.Match) -> str:
-    return "[CARD]" if luhn_ok(m.group()) else m.group()
+    """Redact the longest Luhn-valid run of 13 to 19 digits inside the match, so digits
+    glued on before or after a card (a CVV, a reference) do not hide it."""
+    text = m.group()
+    pos = [i for i, c in enumerate(text) if c.isdigit()]
+    for length in range(min(19, len(pos)), 12, -1):
+        for start in range(len(pos) - length + 1):
+            window = pos[start:start + length]
+            if luhn_ok("".join(text[i] for i in window)):
+                return text[:window[0]] + "[CARD]" + text[window[-1] + 1:]
+    return text
 
 
 def _phone(m: re.Match) -> str:
     digits = sum(c.isdigit() for c in m.group())
-    return "[PHONE]" if 9 <= digits <= 15 else m.group()
+    return "[PHONE]" if digits >= 9 else m.group()
 
 
 def _name(m: re.Match) -> str:
@@ -81,7 +89,8 @@ def redact(text: str) -> tuple[str, dict[str, int]]:
 
     This is pattern matching, not understanding. It finds emails, URLs, API keys,
     tokens, card numbers (Luhn-checked), IBANs, US social security numbers, IP
-    addresses, phone numbers and names given after "my name is" or "name:". It does
+    addresses, phone numbers (any run of 9 or more digits, so long order or tracking
+    numbers go too) and names given after "my name is" or "name:". It does
     NOT find other names, street addresses, or anything written in words, so
     every draft must still be read by a person before it is committed.
     """
@@ -170,23 +179,22 @@ def dedupe(sigs: list[tuple[int, ...]], threshold: float = 0.8, bands: int = 32)
         raise ValueError("threshold must be in (0, 1]")
     if n == 0:
         return []
-    cand: dict[int, list[int]] = {}
-    for i, j in lsh_candidates(sigs, bands):
-        cand.setdefault(max(i, j), []).append(min(i, j))
-    owner: dict[int, int] = {}  # item -> representative index
+    if bands < 1 or len(sigs[0]) % bands:
+        raise ValueError("the signature length must be divisible by the number of bands")
+    rows = len(sigs[0]) // bands
+    # Only cluster representatives are indexed, so a log full of copies of one
+    # request costs one comparison each instead of one per earlier copy.
+    buckets: list[dict[tuple[int, ...], list[int]]] = [{} for _ in range(bands)]
     clusters: dict[int, Cluster] = {}
-    for j in range(n):
-        home = None
-        for i in sorted(cand.get(j, [])):
-            rep = owner.get(i)
-            if rep is not None and rep == i and estimate(sigs[rep], sigs[j]) >= threshold:
-                home = rep
-                break
+    for j, sig in enumerate(sigs):
+        keys = [sig[b * rows:(b + 1) * rows] for b in range(bands)]
+        cands = sorted({r for b, k in enumerate(keys) for r in buckets[b].get(k, ())})
+        home = next((r for r in cands if estimate(sigs[r], sig) >= threshold), None)
         if home is None:
-            owner[j] = j
             clusters[j] = Cluster([j])
+            for b, k in enumerate(keys):
+                buckets[b].setdefault(k, []).append(j)
         else:
-            owner[j] = home
             clusters[home].members.append(j)
     return list(clusters.values())
 
@@ -271,7 +279,7 @@ def read_log(path: str | Path, field_name: str = "input", output_field: str | No
             skip(f"longer than {max_chars} characters")
         else:
             out = obj.get(output_field) if output_field else None
-            items.append((text, out.strip() if isinstance(out, str) and out.strip() else None))
+            items.append((text, out.strip()[:max_chars] if isinstance(out, str) and out.strip() else None))
     if not items:
         raise LogError(f"{path}: no usable lines ({rep.lines} read; skipped: {rep.skipped or 'none'})")
     rep.used = len(items)
@@ -307,28 +315,26 @@ def build_drafts(items: list[tuple[str, str | None]], rep: Report, count: int = 
     return rep
 
 
+def _safe(text: str) -> str:
+    """Printable characters only: YAML refuses control characters even inside comments."""
+    return "".join(c if c.isprintable() or c == "\n" else "?" for c in text)
+
+
 def render_cases(rep: Report, prompt: str, model: str, source: str) -> str:
-    """The case file text. Built with yaml so quoting is always right, with a header
-    that says plainly what still needs doing."""
+    """The case file text. Each case is dumped on its own and the notes are added
+    from the structured data, so nothing in a request can pose as a note."""
     import yaml
     head = (
-        f"# DRAFT cases from {source}. Inputs were redacted by pattern matching only: read every one\n"
+        f"# DRAFT cases from {_safe(source).replace(chr(10), ' ')}. Inputs were redacted by pattern matching only: read every one\n"
         "# before committing, and remove anything personal that was missed (names, addresses, ...).\n"
         "# Each case has a placeholder check (any non-empty reply); replace it with a real one.\n")
-    body = {"name": "from-logs", "model": model, "prompt": prompt, "cases": []}
+    top = yaml.safe_dump({"name": "from-logs", "model": model, "prompt": prompt}, sort_keys=False, allow_unicode=True, width=100)
+    parts = [head + top + "cases:\n"]
     for d in rep.drafts:
-        body["cases"].append({"id": d.id, "vars": {"input": d.text}, "expect": [{"type": "regex", "pattern": "\\S"}]})
-    text = yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=100)
-    # Notes about each case go in as comments after the id line.
-    lines, out = text.splitlines(), []
-    by_id = {d.id: d for d in rep.drafts}
-    for line in lines:
-        out.append(line)
-        m = re.match(r"\s*- id: (\S+)$", line)
-        if m and m.group(1) in by_id:
-            d = by_id[m.group(1)]
-            out.append(f"  # seen {d.seen} time{'s' if d.seen != 1 else ''} in the log (near-identical requests counted)")
-            if d.logged_output is not None:
-                for ol in ("logged output (redacted): " + d.logged_output.replace("\r", " ")).splitlines() or [""]:
-                    out.append("  # " + ol)
-    return head + "\n".join(out) + "\n"
+        case = {"id": d.id, "vars": {"input": d.text}, "expect": [{"type": "regex", "pattern": "\\S"}]}
+        first, _, rest = yaml.safe_dump([case], sort_keys=False, allow_unicode=True, width=100).partition("\n")
+        notes = [f"  # seen {d.seen} time{'s' if d.seen != 1 else ''} in the log (near-identical requests counted)"]
+        if d.logged_output is not None:
+            notes += ["  # " + l for l in _safe("logged output (redacted): " + d.logged_output).replace("\r", "\n").splitlines()]
+        parts.append("\n".join([first, *notes]) + "\n" + rest)
+    return "".join(parts)

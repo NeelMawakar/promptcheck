@@ -263,6 +263,9 @@ def _draft_cases(args: argparse.Namespace) -> int:
     if out.exists() and not args.force:
         print(f"error: {out} exists; choose another file or pass --force", file=sys.stderr)
         return 2
+    if out.exists() and Path(args.log).exists() and out.samefile(args.log):
+        print("error: --out is the log itself; choose another file", file=sys.stderr)
+        return 2
     if not 0 < args.threshold <= 1 or args.count < 1:
         print("error: --threshold must be in (0, 1] and --count at least 1", file=sys.stderr)
         return 2
