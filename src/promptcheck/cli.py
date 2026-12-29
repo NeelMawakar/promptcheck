@@ -16,6 +16,7 @@ from .compare import bootstrap_ci, case_scores, compare
 from . import flaky as fl
 from .judge import DEFAULT_JUDGE_MODEL, LabelFileError, evaluate_judge, grade_judges, load_labels
 from . import pairwise as pw
+from . import logs
 from . import prcheck
 from .report import render_markdown, render_report
 from .http_providers import PrefixRouter
@@ -254,6 +255,44 @@ def _pairwise(args: argparse.Namespace) -> int:
           f"ties {wins.count('tie')} (ties include pairs whose two orders disagreed: {sum(v.contradiction for _, v in good)})")
     print(f"run B's score (win 1, tie 0.5, loss 0; mean over cases): {sum(scores) / len(scores):.3f}, "
           f"{args.confidence:.0%} bootstrap CI [{lo:.3f}, {hi:.3f}] (0.5 means no preference)")
+    return 0
+
+
+def _draft_cases(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        print(f"error: {out} exists; choose another file or pass --force", file=sys.stderr)
+        return 2
+    if out.exists() and Path(args.log).exists() and out.samefile(args.log):
+        print("error: --out is the log itself; choose another file", file=sys.stderr)
+        return 2
+    if not 0 < args.threshold <= 1 or args.count < 1:
+        print("error: --threshold must be in (0, 1] and --count at least 1", file=sys.stderr)
+        return 2
+    try:
+        items, rep = logs.read_log(args.log, args.field, args.output_field, args.max_chars)
+        logs.build_drafts(items, rep, args.count, args.threshold, args.seed)
+        text = logs.render_cases(rep, args.prompt, args.model, Path(args.log).name)
+    except (logs.LogError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    try:
+        out.write_text(text, encoding="utf-8")
+        load(out)  # the file we wrote must itself pass validation
+    except CaseFileError as e:
+        out.unlink(missing_ok=True)
+        print(f"error: the drafts do not validate (is {{{{input}}}} in --prompt?):\n{e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"error: cannot write {out}: {e}", file=sys.stderr)
+        return 2
+    print(f"read {rep.lines} lines, used {rep.used}"
+          + (f", skipped {sum(rep.skipped.values())} ({', '.join(f'{v} {k}' for k, v in rep.skipped.items())})" if rep.skipped else ""))
+    print("redacted: " + (", ".join(f"{v} {k}" for k, v in sorted(rep.redactions.items())) or "nothing found"))
+    print(f"{rep.used - rep.clusters} near-duplicates folded into {rep.clusters} distinct requests; "
+          f"wrote {len(rep.drafts)} draft cases to {out}")
+    print("review every draft before committing: redaction is pattern matching and misses names and addresses in plain words;"
+          " the checks are placeholders")
     return 0
 
 
@@ -519,6 +558,18 @@ def main(argv: list[str] | None = None) -> int:
     pp.add_argument("--resamples", type=int, default=10_000)
     pp.add_argument("--seed", type=int, default=0)
     pp.add_argument("--all", action="store_true", help="also list ties")
+    dc = sub.add_parser("draft-cases", help="turn a JSON Lines log into draft cases: redact, drop near-duplicates, sample")
+    dc.add_argument("log")
+    dc.add_argument("--out", required=True, help="case file to write (refuses to overwrite without --force)")
+    dc.add_argument("--field", default="input", help="JSON field holding the request text (default %(default)s)")
+    dc.add_argument("--output-field", help="JSON field with the logged reply; kept (redacted) as a comment")
+    dc.add_argument("--prompt", default="{{input}}", help="prompt template; must use {{input}} (default %(default)s)")
+    dc.add_argument("--model", default="fake")
+    dc.add_argument("--count", type=int, default=20, help="how many cases to keep (default %(default)s)")
+    dc.add_argument("--threshold", type=float, default=0.8, help="estimated similarity above which requests count as duplicates")
+    dc.add_argument("--max-chars", type=int, default=2000)
+    dc.add_argument("--seed", type=int, default=0)
+    dc.add_argument("--force", action="store_true")
     c = sub.add_parser("compare", help="compare two stored runs case by case, with a bootstrap interval")
     c.add_argument("run_a", type=int, help="baseline run id")
     c.add_argument("run_b", type=int, help="new run id")
@@ -589,6 +640,8 @@ def main(argv: list[str] | None = None) -> int:
         return _pairwise_eval(args)
     if args.command == "pairwise":
         return _pairwise(args)
+    if args.command == "draft-cases":
+        return _draft_cases(args)
     if args.command == "flaky":
         return _flaky(args)
     if args.command == "sequential":

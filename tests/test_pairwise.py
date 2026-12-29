@@ -61,6 +61,10 @@ def test_combined_contradiction_and_lean(ab, ba, combined, contra, lean):
     assert (v.combined, v.contradiction, v.position_lean) == (combined, contra, lean)
 
 
+def test_lean_is_zero_only_when_both_orders_give_the_same_winner():
+    assert V("a", "tie").position_lean == 0.5 and not V("a", "tie").contradiction
+
+
 def test_failed_pair_has_no_verdict():
     v = PairVerdict("x", None, None, "boom")
     assert v.combined is None and v.position_lean is None and not v.contradiction
